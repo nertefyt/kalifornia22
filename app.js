@@ -1,15 +1,5 @@
-/*
-╔══════════════════════════════════════════════════════════════╗
-║                         APP.JS                              ║
-║          ОСНОВНОЙ КЛИЕНТСКИЙ СКРИПТ САЙТА                  ║
-╚══════════════════════════════════════════════════════════════╝
-*/
-
 "use strict";
 
-/* ============================================================
-   1. КОНФИГУРАЦИЯ ПРИЛОЖЕНИЯ
-   ============================================================ */
 
 const APP_CONFIG = {
   storageKey: "sushi_shop_cart_v1",
@@ -30,9 +20,7 @@ const APP_CONFIG = {
   locale: "ru-RU"
 };
 
-/* ============================================================
-   2. ГЛОБАЛЬНОЕ СОСТОЯНИЕ ПРИЛОЖЕНИЯ
-   ============================================================ */
+
 const appState = {
   cart: [],
   promo: null,
@@ -42,30 +30,12 @@ const appState = {
   toastTimer: null
 };
 
-/*
- * Меню сайта.
- *
- * Раньше эти данные приходили из отдельного статического файла
- * menu-data.js, который нужно было подключать <script> ДО app.js
- * и вручную обновлять при каждом изменении ассортимента.
- *
- * Теперь меню приходит с сервера (GET /api/menu, PostgreSQL) —
- * см. loadMenuFromServer() в разделе 6. Если этот файл всё ещё
- * подключён в HTML — его нужно убрать, он больше не нужен
- * и его содержимое просто не будет использовано.
- *
- * До первой успешной загрузки — null, чтобы остальной код
- * (validateMenuData) видел явно "меню ещё не готово",
- * а не путал это с "меню пустое".
- */
+
 let menuData = {
   categories: null,
   products: null
 };
 
-/* ============================================================
-   3. DOM ELEMENTS
-   ============================================================ */
 
 const DOM = {};
 
@@ -99,9 +69,6 @@ function cacheDomElements() {
   DOM.deliveryMap = document.getElementById("deliveryMap");
 }
 
-/* ============================================================
-   4. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
-   ============================================================ */
 
 function formatPrice(price) {
   const numericPrice = Number(price) || 0;
@@ -137,9 +104,6 @@ function getProductById(productId) {
   return menuData.products.find(product => product.id === productId) || null;
 }
 
-/* ============================================================
-   5. TOAST
-   ============================================================ */
 
 function showToast(message) {
   if (!DOM.toast || !DOM.toastMessage) return;
@@ -152,22 +116,7 @@ function showToast(message) {
   }, 2800);
 }
 
-/* ============================================================
-   6. ЗАГРУЗКА МЕНЮ С СЕРВЕРА
-   ============================================================ */
 
-/*
- * Тянет меню с GET /api/menu (PostgreSQL на бэкенде) и приводит
- * его к той же форме, в которой раньше жил статический menuData
- * из menu-data.js — чтобы весь остальной код файла (renderMenu,
- * getProductById, корзина и т.д.) остался БЕЗ ИЗМЕНЕНИЙ.
- *
- * Важный нюанс: id категорий и товаров в БД — числа (SERIAL),
- * а весь код ниже сравнивает id со строками из data-атрибутов
- * (button.dataset.productId и т.п., они всегда строки). Поэтому
- * здесь id сразу приводятся к строке — один раз, в одном месте,
- * а не в десятке сравнений по всему файлу.
- */
 async function loadMenuFromServer() {
   try {
     const response = await fetch(APP_CONFIG.menuApiUrl, {
@@ -185,8 +134,8 @@ async function loadMenuFromServer() {
       id: String(category.id),
       name: category.name,
       slug: category.slug
-      // description в текущей схеме БД нет — секция сама
-      // корректно обходится без неё (см. renderCategorySection).
+
+
     }));
 
     const products = data.categories.flatMap(category =>
@@ -199,11 +148,11 @@ async function loadMenuFromServer() {
         image: product.imageUrl,
         weight: product.weight,
         available: product.isActive !== false,
-        // Размеры и группы добавок (у простых товаров — пустые массивы).
+
         variants: Array.isArray(product.variants) ? product.variants : [],
         modifierGroups: Array.isArray(product.modifierGroups) ? product.modifierGroups : []
-        // badge в текущей схеме БД нет — карточка просто не покажет
-        // этот необязательный элемент.
+
+
       }))
     );
 
@@ -214,9 +163,6 @@ async function loadMenuFromServer() {
   }
 }
 
-/* ============================================================
-   7. РЕНДЕРИНГ МЕНЮ
-   ============================================================ */
 
 function renderMenu() {
   if (!DOM.categoryNav || !DOM.menuCategories) {
@@ -284,19 +230,6 @@ function renderCategorySection(category, index) {
   DOM.menuCategories.appendChild(section);
 }
 
-/* ============================================================
-   7А. РАЗМЕРЫ И ДОБАВКИ (варианты и модификаторы)
-   ============================================================ */
-
-/*
- * Товар может быть:
- *  - простым (суши): variants = [], modifierGroups = [];
- *  - с одним размером: размер выбирается сам, селектор не показывается;
- *  - с несколькими размерами и/или соусами: нужен выбор в окне товара.
- *
- * ВАЖНО: цены здесь — только для показа. Итог всегда пересчитывает
- * сервер по id размера и добавок (см. /api/checkout).
- */
 
 const toCents = value => Math.round(Number(value) * 100);
 
@@ -305,20 +238,13 @@ function needsChoice(product) {
     (product?.modifierGroups || []).length > 0;
 }
 
-/*
- * Уникальный ключ строки корзины: один и тот же товар с разным
- * размером или набором добавок — разные строки; порядок добавок
- * на ключ не влияет.
- */
+
 function makeLineKey(productId, variantId, modifierIds = []) {
   const mods = [...modifierIds].map(Number).sort((a, b) => a - b).join(",");
   return `${productId}|${variantId || 0}|${mods}`;
 }
 
-/*
- * Находит размер и добавки товара по id и считает цену одной штуки.
- * null — если выбор некорректен (размер/добавка пропали из меню и т.п.).
- */
+
 function resolveCartLine(product, line) {
   const variants = product.variants || [];
   let variant = null;
@@ -397,7 +323,7 @@ function handleMenuClick(event) {
   if (addButton) {
     const product = getProductById(addButton.dataset.productId);
 
-    // Шаурма и другие товары с выбором — сначала окно товара.
+
     if (product && product.available && needsChoice(product)) {
       openProductDetail(product.id);
       return;
@@ -407,35 +333,13 @@ function handleMenuClick(event) {
     return;
   }
 
-  /*
-   * Клик по карточке где угодно, кроме кнопки "в корзину" —
-   * открывает отдельную страницу товара (состав, описание).
-   * Работает и для недоступных товаров (available: false) —
-   * посмотреть состав можно, добавить в корзину нельзя
-   * (кнопка внутри карточки товара тоже задизейблена).
-   */
+
   const card = event.target.closest(".product-card");
   if (card) {
     openProductDetail(card.dataset.productId);
   }
 }
 
-/* ============================================================
-   8А. СТРАНИЦА ТОВАРА (состав, описание, добавление в корзину)
-   ============================================================ */
-
-/*
- * Отдельная "страница" товара сделана как модалка поверх меню —
- * тем же способом, каким уже сделаны модалки корзины и чекаута
- * (переиспользует .modal-close-button, .modal-overlay и т.д. из
- * styles.css). Технически это не отдельный HTML-файл, а один
- * переиспользуемый блок: при открытии в него подставляются данные
- * конкретного товара, при закрытии — просто прячется.
- *
- * URL при открытии получает вид #product-123 — так на товар можно
- * дать прямую ссылку, и кнопка "назад" в браузере закрывает
- * карточку (см. hashchange ниже), а не уводит со всего сайта.
- */
 
 let currentProductDetailId = null;
 
@@ -494,7 +398,6 @@ function ensureProductModal() {
   document.getElementById("productModalOptions").addEventListener("change", handleProductOptionChange);
 }
 
-/* ---------- выбор размера и добавок в окне товара ---------- */
 
 let currentModalProduct = null;
 let modalSelection = { variantId: null, modifierIds: [] };
@@ -534,11 +437,7 @@ function renderProductOptions(product) {
   const container = document.getElementById("productModalOptions");
   if (!container) return;
 
-  /*
-   * Окно товара рисуется дважды (сразу из меню и после ответа сервера).
-   * Если опции не изменились — DOM не пересоздаём: иначе клик, сделанный
-   * в момент перерисовки, попал бы в уже удалённый элемент и потерялся.
-   */
+
   const key = JSON.stringify([product.id, product.variants, product.modifierGroups]);
   if (key === renderedOptionsKey && container.children.length > 0) {
     syncOptionInputs();
@@ -611,7 +510,7 @@ function handleProductOptionChange(event) {
     const groupIds = group.options.map(o => o.id);
 
     if (group.maxSelect === 1) {
-      // «Один из»: выбор заменяет предыдущий в этой группе.
+
       modalSelection.modifierIds = modalSelection.modifierIds.filter(id => !groupIds.includes(id));
       if (input.checked) modalSelection.modifierIds.push(optionId);
     } else if (input.checked) {
@@ -688,12 +587,7 @@ function handleProductModalAddToCart() {
   openCart();
 }
 
-/*
- * id товара может прийти и строкой (клик по карточке,
- * dataset всегда строка), и числом (из хэша при прямой ссылке) —
- * продукт в menuData всегда хранится с id-строкой (см.
- * loadMenuFromServer), поэтому здесь всегда приводим к строке.
- */
+
 async function openProductDetail(productId) {
   ensureProductModal();
   const id = String(productId);
@@ -714,13 +608,7 @@ async function openProductDetail(productId) {
   document.getElementById("productModalQuantity").textContent = "1";
   resetModalSelection(getProductById(id));
 
-  /*
-   * Сначала показываем то, что уже есть в memoData (мгновенно,
-   * без сетевого запроса) — у неё уже есть name/price/description
-   * из общего /api/menu. Состав (composition) в неё при желании
-   * можно не грузить отдельно: сверху "дотягиваем" полную карточку
-   * через /api/products/:id, которая его отдаёт гарантированно.
-   */
+
   const cachedProduct = getProductById(id);
   if (cachedProduct) {
     renderProductModal(cachedProduct);
@@ -741,7 +629,7 @@ async function openProductDetail(productId) {
         price: data.product.price,
         image: data.product.imageUrl,
         available: data.product.isActive !== false,
-        // /api/products/:id не отдаёт размеры и добавки — берём их из меню.
+
         variants: cachedProduct?.variants || [],
         modifierGroups: cachedProduct?.modifierGroups || []
       });
@@ -751,8 +639,8 @@ async function openProductDetail(productId) {
     }
   } catch (error) {
     console.error("Не удалось загрузить карточку товара:", error);
-    // cachedProduct уже показан — если его не было, просто молчим,
-    // не дублируем toast поверх уже показанного выше.
+
+
   }
 }
 
@@ -819,9 +707,6 @@ function restoreProductFromHash() {
   openProductDetail(productId);
 }
 
-/* ============================================================
-   9. НАВИГАЦИЯ ПО КАТЕГОРИЯМ
-   ============================================================ */
 
 function handleCategoryNavigation(event) {
   const button = event.target.closest(".category-button");
@@ -865,9 +750,6 @@ function initCategoryObserver() {
   sections.forEach(section => observer.observe(section));
 }
 
-/* ============================================================
-   10. LOCAL STORAGE
-   ============================================================ */
 
 function saveCartToStorage() {
   try {
@@ -884,11 +766,7 @@ function loadCartFromStorage() {
     const parsed = JSON.parse(storedCart);
     if (!Array.isArray(parsed)) { appState.cart = []; return; }
 
-    /*
-     * Старый формат корзины — { id, quantity } — читается как есть
-     * (variantId = null, добавок нет). Строки с размером/добавками,
-     * которых больше нет в меню, отбрасываются.
-     */
+
     const lines = new Map();
 
     for (const item of parsed) {
@@ -924,16 +802,7 @@ function loadCartFromStorage() {
   }
 }
 
-/* ============================================================
-   11. КОРЗИНА
-   ============================================================ */
 
-/*
- * Добавляет строку в корзину. Возвращает true, если добавлено.
- * options: { variantId?, modifierIds?, quantity? }.
- * Один и тот же товар с разным размером/добавками — разные строки
- * (ключ строки: productId|variantId|modifierIds).
- */
 function addToCart(productId, options = {}) {
   const product = getProductById(productId);
   if (!product) { showToast("Товар не найден."); return false; }
@@ -966,7 +835,7 @@ function addToCart(productId, options = {}) {
   return true;
 }
 
-// Проверка min/max групп добавок для набора id (без окна товара).
+
 function getSelectionProblemFor(product, modifierIds) {
   for (const group of product.modifierGroups || []) {
     const count = group.options.filter(o => modifierIds.includes(o.id)).length;
@@ -1003,12 +872,7 @@ function clearCart() {
   updateCartUI();
 }
 
-/*
- * Строки корзины в виде «товар + выбранные размер и добавки».
- * price здесь — цена ОДНОЙ штуки с учётом размера и платных добавок
- * (поэтому getCartSubtotal и остальные расчёты работают без изменений);
- * id — по-прежнему id товара, а key — уникальный ключ строки.
- */
+
 function getCartProducts() {
   return appState.cart.map(cartItem => {
     const product = getProductById(cartItem.id);
@@ -1049,9 +913,6 @@ function getCartTotal() {
   return Math.max(0, getCartSubtotal() - getPromoDiscount());
 }
 
-/* ============================================================
-   12. ОТРИСОВКА КОРЗИНЫ
-   ============================================================ */
 
 function updateCartUI() {
   renderCartItems();
@@ -1161,9 +1022,6 @@ function renderDiscountRow(discount) {
   `;
 }
 
-/* ============================================================
-   13. МОДАЛЬНЫЕ ОКНА
-   ============================================================ */
 
 function openCart() {
   if (!DOM.cartModal) return;
@@ -1229,9 +1087,6 @@ function closeAllModals() {
   }
 }
 
-/* ============================================================
-   14. СПОСОБ ПОЛУЧЕНИЯ
-   ============================================================ */
 
 function ensureFulfillmentControls() {
   if (!DOM.checkoutForm || DOM.checkoutForm.querySelector(".fulfillment-type-group")) return;
@@ -1319,9 +1174,6 @@ function updateCheckoutFormState() {
   appState.fulfillmentType = getFulfillmentType();
 }
 
-/* ============================================================
-   15. ПРОМОКОДЫ
-   ============================================================ */
 
 function clearPromo() {
   appState.promo = null;
@@ -1340,12 +1192,7 @@ async function validatePromoCode() {
   setPromoButtonLoading(true);
 
   try {
-    /*
-     * Раньше сюда отправлялся готовый subtotal числом — тот же
-     * риск подмены суммы, что и в checkout, только в миниатюре.
-     * Теперь отправляем id+quantity, а сумму для проверки скидки
-     * сервер сам считает по честным ценам из БД (см. server.js).
-     */
+
     const response = await fetch(APP_CONFIG.promoApiUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
@@ -1410,9 +1257,6 @@ function setPromoButtonLoading(loading) {
   DOM.applyPromoButton.textContent = loading ? "Проверка..." : "Применить";
 }
 
-/* ============================================================
-   16. ВАЛИДАЦИЯ ФОРМЫ
-   ============================================================ */
 
 function clearFormErrors() {
   DOM.checkoutForm?.querySelectorAll(".field-error").forEach(el => el.remove());
@@ -1495,9 +1339,6 @@ function validateCheckoutForm() {
   return { valid: errors.length === 0, errors };
 }
 
-/* ============================================================
-   17. ФОРМИРОВАНИЕ ЗАКАЗА
-   ============================================================ */
 
 function buildCheckoutPayload() {
   const nameInput = document.getElementById("customerName");
@@ -1509,15 +1350,7 @@ function buildCheckoutPayload() {
   const paymentInput = DOM.checkoutForm?.querySelector('input[name="payment"]:checked');
   const fulfillmentType = getFulfillmentType();
 
-  /*
-   * ВАЖНО: раньше сюда клали name/price/total по каждому товару
-   * и отдельный объект pricing с итоговой суммой. Сервер теперь
-   * их даже не читает — цену и состав заказа он полностью
-   * пересчитывает сам по id из PostgreSQL (см. /api/checkout
-   * в server.js), поэтому здесь достаточно id и количества.
-   * Отправлять цену с браузера больше нет смысла: даже если
-   * её подделать, на итоговую сумму заказа это не повлияет.
-   */
+
   return {
     personalDataConsent: Boolean(document.getElementById("personalDataConsent")?.checked),
     customer: {
@@ -1550,9 +1383,6 @@ function buildCheckoutPayload() {
   };
 }
 
-/* ============================================================
-   18. ОТПРАВКА ЗАКАЗА
-   ============================================================ */
 
 function setCheckoutButtonLoading(loading) {
   const button = DOM.checkoutForm?.querySelector(".submit-order-button");
@@ -1611,9 +1441,6 @@ async function submitCheckout(event) {
   }
 }
 
-/* ============================================================
-   19. ЯНДЕКС.КАРТЫ
-   ============================================================ */
 
 function renderMapPlaceholder(message) {
   if (!DOM.deliveryMap) return;
@@ -1665,12 +1492,7 @@ function loadYandexMapsScript() {
   });
 }
 
-/* ============================================================
-   COOKIE-БАННЕР (152-ФЗ)
-   Сам сайт cookie не ставит (корзина хранится в localStorage),
-   но Яндекс.Карты ставят свои cookie — поэтому карту загружаем
-   только после «Принять». При «Отклонить» показываем адрес текстом.
-   ============================================================ */
+
 const COOKIE_CONSENT_KEY = "k22_cookie_consent";
 
 function getCookieConsent() {
@@ -1678,7 +1500,7 @@ function getCookieConsent() {
 }
 
 function setCookieConsent(value) {
-  try { localStorage.setItem(COOKIE_CONSENT_KEY, value); } catch (e) { /* приватный режим */ }
+  try { localStorage.setItem(COOKIE_CONSENT_KEY, value); } catch (e) {  }
 }
 
 function initCookieBanner() {
@@ -1746,9 +1568,6 @@ async function initYandexMap() {
   }
 }
 
-/* ============================================================
-   20. ОБРАБОТЧИКИ СОБЫТИЙ И ИНИЦИАЛИЗАЦИЯ
-   ============================================================ */
 
 function handleEmptyCartMenuButton() {
   document.getElementById("emptyCartMenuButton")?.addEventListener("click", () => {
@@ -1807,7 +1626,7 @@ function initImageErrorHandling() {
     if (image.tagName !== "IMG" || image.dataset.fallbackApplied === "true") return;
     image.dataset.fallbackApplied = "true";
 
-    // заменяет inline onerror="..." (их запрещает Content-Security-Policy)
+
     const placeholder = image.nextElementSibling;
     if (placeholder && placeholder.classList.contains("product-image-placeholder")) {
       image.style.display = "none";
@@ -1857,12 +1676,7 @@ async function initApp() {
   initCookieBanner();
   initYandexMap();
 
-  /*
-   * Если карточка товара открыта и пользователь жмёт "назад"
-   * в браузере — хэш меняется сам, но саму модалку это не
-   * закрывает (это просто смена URL). Слушаем hashchange и
-   * закрываем карточку, если хэш уже не #product-...
-   */
+
   window.addEventListener("hashchange", () => {
     if (!window.location.hash.startsWith("#product-") && currentProductDetailId) {
       closeProductDetail();

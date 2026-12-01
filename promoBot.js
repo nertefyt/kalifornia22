@@ -1,93 +1,5 @@
 "use strict";
 
-/*
-╔══════════════════════════════════════════════════════════════╗
-║                        PROMOBOT.JS                           ║
-║   Telegram-бот управления промокодами, товарами и            ║
-║   категориями (для админа). Данные — в PostgreSQL             ║
-║   (promoStore.js, menuStore.js).                              ║
-╚══════════════════════════════════════════════════════════════╝
-
-Написано под node-telegram-bot-api v2.x (Bot / Context / middleware).
-
-Важно: у этой библиотеки в 2026 году вышел мажорный релиз v2 —
-полностью новый API (Bot, ctx.reply, InlineKeyboardBuilder и т.д.),
-несовместимый со старым v0.66/v1. Если вдруг снова увидишь ошибку
-вроде "TelegramBot is not a constructor" или другую ошибку API —
-значит вышла ещё одна breaking-версия библиотеки, и часть вызовов
-ниже нужно будет поправить под неё.
-
-ИЗМЕНЕНИЯ ПОСЛЕ ПЕРЕХОДА НА POSTGRESQL:
-
-1. promoStore.findPromoCode()/listPromoCodes() теперь асинхронные
-   (ходят в БД) — раньше это была синхронная работа с JSON-файлом.
-   Все места, где их результат использовался напрямую без await,
-   были багом (Promise в булевом контексте всегда truthy) —
-   здесь везде расставлен await.
-
-2. У промокода в новой схеме БД нет полей "срок действия"
-   (starts_at/expires_at) — соответствующий шаг мастера
-   /promo_add убран. Если такая функция нужна — сначала добавь
-   колонки в schema.sql (см. комментарий в promoStore.js),
-   потом верни шаг сюда.
-
-3. Добавлено управление товарами и категориями:
-
-   /category_list                  — список категорий
-   /category_add НАЗВАНИЕ          — добавить категорию (slug и
-                                      порядок сортировки — автоматически)
-   /category_del SLUG              — удалить категорию (с подтверждением)
-
-   /product_list [SLUG категории]  — список товаров (опц. по категории)
-   /product_info ID                — подробности о товаре
-   /product_add                    — добавить товар (пошагово)
-   /product_del ID                 — удалить товар (с подтверждением)
-   /product_on ID / /product_off ID — включить/выключить товар
-
-Что делает файл:
-
-1. Слушает сообщения от Telegram (long polling, bot.startPolling()).
-2. Пускает к командам управления только тех, чей chat_id указан
-   в ADMIN_CHAT_IDS (или TELEGRAM_CHAT_ID).
-3. Даёт админу все команды, перечисленные выше, плюс:
-
-   /promo_list, /promo_info CODE, /promo_add, /promo_del CODE,
-   /promo_on CODE, /promo_off CODE, /cancel, /help
-
-ВАЖНО:
-
-У одного Telegram-бота (одного BOT_TOKEN) не может быть
-одновременно двух активных способов получения апдейтов —
-и long polling, и webhook. Если раньше на этот токен
-настраивался webhook — его нужно снять, иначе будет
-конфликт (ошибка 409 Conflict):
-
-curl https://api.telegram.org/bot<ТОКЕН>/deleteWebhook
-
-Отправка заказов клиенту (sendTelegramMessage в server.js)
-работает независимо от этого бота — это обычный fetch-запрос,
-polling ему не мешает.
-
-
-===============================================================
-УСТАНОВКА
-===============================================================
-
-npm install node-telegram-bot-api pg
-
-
-===============================================================
-.env
-===============================================================
-
-TELEGRAM_BOT_TOKEN=123456:ABCDEF...
-TELEGRAM_CHAT_ID=123456789
-ADMIN_CHAT_IDS=123456789,987654321   # необязательно, через запятую
-
-Если ADMIN_CHAT_IDS не задан — используется только TELEGRAM_CHAT_ID.
-
-===============================================================
-*/
 
 const { Bot, InlineKeyboardBuilder } = require("node-telegram-bot-api");
 
@@ -112,20 +24,12 @@ const {
   deleteProduct
 } = require("./menuStore");
 
-/* ============================================================
-   1. КОНФИГУРАЦИЯ / ДОСТУП
-   ============================================================ */
 
 const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || "").trim();
 
 const TELEGRAM_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || "").trim();
 
-/*
- * Список chat_id, которым разрешено управлять промокодами/товарами.
- *
- * Если ADMIN_CHAT_IDS не задан — админом считается
- * только TELEGRAM_CHAT_ID (тот же чат, куда падают заказы).
- */
+
 const ADMIN_CHAT_IDS = String(process.env.ADMIN_CHAT_IDS || TELEGRAM_CHAT_ID || "")
   .split(",")
   .map(id => id.trim())
@@ -135,10 +39,7 @@ function isAdmin(chatId) {
   return ADMIN_CHAT_IDS.includes(String(chatId));
 }
 
-/*
- * chat_id можно достать по-разному в зависимости от типа апдейта —
- * берём с запасом, а не полагаемся на единственное имя поля.
- */
+
 function getChatId(ctx) {
   return (
     ctx.chat?.id ??
@@ -148,11 +49,7 @@ function getChatId(ctx) {
   );
 }
 
-/*
- * Если пользователь не админ — вежливо отказываем
- * (и отвечаем в подходящей форме: reply для сообщений,
- * answerCallbackQuery для нажатий на кнопки).
- */
+
 async function denyIfNotAdmin(ctx) {
   const chatId = getChatId(ctx);
 
@@ -169,9 +66,6 @@ async function denyIfNotAdmin(ctx) {
   return true;
 }
 
-/* ============================================================
-   2. ОБЩЕЕ ФОРМАТИРОВАНИЕ
-   ============================================================ */
 
 function formatMoney(value) {
   const amount = Number(value) || 0;
@@ -183,11 +77,7 @@ function formatMoney(value) {
   }).format(amount);
 }
 
-/*
- * Простая транслитерация RU -> EN + kebab-case, для авто-slug
- * категории (чтобы админ мог просто написать "Роллы", а не
- * придумывать "rolls" вручную).
- */
+
 const TRANSLIT_MAP = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh",
   з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o",
@@ -206,9 +96,6 @@ function slugify(text) {
     .slice(0, 100) || "category";
 }
 
-/* ============================================================
-   3. ФОРМАТИРОВАНИЕ — ПРОМОКОДЫ
-   ============================================================ */
 
 function formatDiscount(promo) {
   return promo.type === "percent" ? `${promo.value}%` : formatMoney(promo.value);
@@ -247,9 +134,6 @@ function formatPromoDetails(promo) {
   ].join("\n");
 }
 
-/* ============================================================
-   4. ФОРМАТИРОВАНИЕ — ТОВАРЫ И КАТЕГОРИИ
-   ============================================================ */
 
 function formatCategoryLine(category) {
   return `#${category.id} <b>${category.name}</b> (slug: ${category.slug}, порядок: ${category.sortOrder})`;
@@ -279,16 +163,7 @@ function formatProductDetails(product, category) {
   return lines.join("\n");
 }
 
-/* ============================================================
-   5. СОСТОЯНИЕ ДИАЛОГОВ (мастера /promo_add и /product_add)
-   ============================================================ */
 
-/*
- * chatId -> { type: 'promo_add' | 'product_add', step, data }
- *
- * Простое хранение в памяти процесса. Если сервер перезапустится
- * посреди диалога — его нужно будет начать заново.
- */
 const sessions = new Map();
 
 const PROMO_STEPS = {
@@ -309,28 +184,14 @@ const PRODUCT_STEPS = {
   IMAGE: "image"
 };
 
-/*
- * Шаги мастера РЕДАКТИРОВАНИЯ существующего товара — отдельный
- * набор от PRODUCT_STEPS (там мастер СОЗДАНИЯ нового товара).
- * Редактируем только description/composition: остальное (цена,
- * категория, картинка) можно поменять через /product_del + /product_add
- * заново, а для двух текстовых полей, которые часто уточняют
- * "на живую", отдельная команда удобнее.
- */
+
 const PRODUCT_EDIT_STEPS = {
   DESCRIPTION: "edit_description",
   COMPOSITION: "edit_composition",
   WEIGHT: "edit_weight"
 };
 
-/*
- * Telegram отклоняет сообщение длиннее 4096 символов
- * ("Bad Request: message is too long") — при большом списке
- * товаров/промокодов/категорий это легко превысить. Разбиваем
- * по строкам (никогда не рвём строку посередине, чтобы не
- * сломать HTML-теги вроде <b>...</b>) и шлём несколько сообщений
- * подряд вместо одного.
- */
+
 const TELEGRAM_MESSAGE_LIMIT = 4096;
 
 async function replyChunked(ctx, text, options = {}) {
@@ -356,9 +217,6 @@ async function replyChunked(ctx, text, options = {}) {
   }
 }
 
-/* ============================================================
-   6. ЗАПУСК БОТА
-   ============================================================ */
 
 function start() {
   if (!TELEGRAM_BOT_TOKEN) {
@@ -377,17 +235,12 @@ function start() {
 
   const bot = new Bot(TELEGRAM_BOT_TOKEN);
 
-  /*
-   * Последний рубеж: ошибка в любом обработчике не должна
-   * "уронить" бота или остановить polling.
-   */
+
   bot.catch(error => {
     console.error("promoBot: необработанная ошибка обработчика:", error);
   });
 
-  /* ----------------------------------------------------------
-     /start, /help
-     ---------------------------------------------------------- */
+
   async function sendHelp(ctx) {
     if (await denyIfNotAdmin(ctx)) return;
 
@@ -424,9 +277,7 @@ function start() {
   bot.command("start", sendHelp);
   bot.command("help", sendHelp);
 
-  /* ----------------------------------------------------------
-     /cancel
-     ---------------------------------------------------------- */
+
   bot.command("cancel", async ctx => {
     if (await denyIfNotAdmin(ctx)) return;
 
@@ -440,9 +291,6 @@ function start() {
     }
   });
 
-  /* ============================================================
-     ПРОМОКОДЫ
-     ============================================================ */
 
   bot.command("promo_list", async ctx => {
     if (await denyIfNotAdmin(ctx)) return;
@@ -542,9 +390,6 @@ function start() {
     );
   });
 
-  /* ============================================================
-     КАТЕГОРИИ
-     ============================================================ */
 
   bot.command("category_list", async ctx => {
     if (await denyIfNotAdmin(ctx)) return;
@@ -621,9 +466,6 @@ function start() {
     );
   });
 
-  /* ============================================================
-     ТОВАРЫ
-     ============================================================ */
 
   bot.command("product_list", async ctx => {
     if (await denyIfNotAdmin(ctx)) return;
@@ -786,9 +628,7 @@ function start() {
     });
   });
 
-  /* ----------------------------------------------------------
-     Нажатия на inline-кнопки
-     ---------------------------------------------------------- */
+
   bot.on("callback_query", async ctx => {
     if (await denyIfNotAdmin(ctx)) return;
 
@@ -796,7 +636,7 @@ function start() {
     const chatId = getChatId(ctx);
     const messageId = ctx.callbackQuery.message?.message_id;
 
-    /* --- промокоды: удаление --- */
+
     if (data.startsWith("promo_del_confirm:")) {
       const code = data.split(":")[1];
       const result = await deletePromoCode(code);
@@ -821,7 +661,7 @@ function start() {
       return;
     }
 
-    /* --- категории: удаление --- */
+
     if (data.startsWith("category_del_confirm:")) {
       const id = Number(data.split(":")[1]);
       const result = await deleteCategory(id);
@@ -846,7 +686,7 @@ function start() {
       return;
     }
 
-    /* --- товары: удаление --- */
+
     if (data.startsWith("product_del_confirm:")) {
       const id = Number(data.split(":")[1]);
       const result = await deleteProduct(id);
@@ -871,7 +711,7 @@ function start() {
       return;
     }
 
-    /* --- выбор типа промокода в мастере /promo_add --- */
+
     if (data.startsWith("promo_add_type:")) {
       const session = sessions.get(chatId);
 
@@ -880,7 +720,7 @@ function start() {
         return;
       }
 
-      const type = data.split(":")[1]; // 'percent' | 'fixed'
+      const type = data.split(":")[1];
       session.data.type = type;
       session.step = PROMO_STEPS.VALUE;
 
@@ -896,7 +736,7 @@ function start() {
       return;
     }
 
-    /* --- выбор категории в мастере /product_add --- */
+
     if (data.startsWith("product_add_category:")) {
       const session = sessions.get(chatId);
 
@@ -918,7 +758,7 @@ function start() {
       return;
     }
 
-    /* --- выбор поля для редактирования (/product_edit) --- */
+
     if (data.startsWith("product_edit_field:")) {
       const [, field, idStr] = data.split(":");
       const id = Number(idStr);
@@ -966,19 +806,14 @@ function start() {
     await ctx.answerCallbackQuery();
   });
 
-  /* ----------------------------------------------------------
-     Обычные текстовые сообщения — нужны только для шагов
-     мастеров /promo_add и /product_add. Команды сюда не
-     долетают: если апдейт совпал с bot.command(...), этот
-     обработчик для него уже не вызывается.
-     ---------------------------------------------------------- */
+
   bot.on("message", async ctx => {
     const chatId = getChatId(ctx);
 
     if (!isAdmin(chatId)) return;
 
     const session = sessions.get(chatId);
-    if (!session) return; // не в диалоге — ничего не делаем
+    if (!session) return;
 
     const text = (ctx.message?.text || "").trim();
     if (!text) return;
@@ -999,9 +834,7 @@ function start() {
     }
   });
 
-  /* ----------------------------------------------------------
-     Шаги мастера /promo_add
-     ---------------------------------------------------------- */
+
   async function handlePromoAddStep(ctx, chatId, session, text) {
     switch (session.step) {
       case PROMO_STEPS.CODE: {
@@ -1108,9 +941,7 @@ function start() {
     }
   }
 
-  /* ----------------------------------------------------------
-     Шаги мастера /product_add
-     ---------------------------------------------------------- */
+
   async function handleProductAddStep(ctx, chatId, session, text) {
     switch (session.step) {
       case PRODUCT_STEPS.NAME: {
@@ -1193,9 +1024,7 @@ function start() {
     }
   }
 
-  /* ----------------------------------------------------------
-     Шаг мастера /product_edit — сохраняем новое значение поля
-     ---------------------------------------------------------- */
+
   async function handleProductEditStep(ctx, chatId, session, text) {
     const newValue = text === "-" ? null : text;
     const EDIT_TARGETS = {
@@ -1227,12 +1056,7 @@ function start() {
     );
   }
 
-  /*
-   * bot.startPolling() — long-running промис, который живёт,
-   * пока идёт опрос Telegram. Специально не await'им его здесь,
-   * чтобы не блокировать остальной запуск сервера — ошибки ловим
-   * через .catch().
-   */
+
   bot.startPolling().catch(error => {
     console.error("promoBot: ошибка long polling:", error.message || error);
   });

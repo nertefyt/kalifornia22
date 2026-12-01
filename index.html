@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
 
-  <!-- Ограничение масштабирования для корректного отображения на мобильных устройствах -->
+
   <meta
     name="viewport"
     content="width=device-width, initial-scale=1.0"
@@ -22,7 +22,7 @@
   <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#000000">
 
-  <!-- Превью ссылки в Telegram / VK / WhatsApp -->
+
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Калифорния 22">
   <meta property="og:title" content="Калифорния 22 — доставка суши и роллов в Барнауле">
@@ -33,7 +33,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta property="og:locale" content="ru_RU">
 
-  <!-- Структурированные данные: Яндекс и Google покажут адрес, телефон и часы работы -->
+
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -58,7 +58,7 @@
   }
   </script>
 
-  <!-- Шрифты: preconnect + link быстрее, чем @import внутри CSS -->
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700;800;900&family=Manrope:wght@400;500;600;700;800&display=swap">
@@ -129,9 +129,7 @@
 
 <body>
 
-<!-- =========================================================
-     ШАПКА САЙТА
-     ========================================================= -->
+
 <header class="site-header">
 
   <div class="header-inner">
@@ -141,20 +139,14 @@
     </a>
 
 
-
   </div>
 
 </header>
 
 
-<!-- =========================================================
-     ОСНОВНОЙ КОНТЕНТ
-     ========================================================= -->
 <main>
 
-  <!-- =====================================================
-       HERO / ПРИВЕТСТВЕННЫЙ БЛОК
-       ===================================================== -->
+
   <section class="hero">
 
     <div class="container hero-content">
@@ -194,9 +186,6 @@
   </section>
 
 
-  <!-- =====================================================
-       МЕНЮ
-       ===================================================== -->
   <section
     class="menu-section"
     id="menu"
@@ -219,26 +208,20 @@
       </div>
 
 
-      <!-- =================================================
-           ГОРИЗОНТАЛЬНАЯ НАВИГАЦИЯ ПО КАТЕГОРИЯМ
-           ================================================= -->
       <nav
         class="category-nav"
         id="categoryNav"
         aria-label="Категории меню"
       >
-        <!-- Категории создаются автоматически -->
+
       </nav>
 
 
-      <!-- =================================================
-           КОНТЕЙНЕР КАТЕГОРИЙ И ТОВАРОВ
-           ================================================= -->
       <div
         class="menu-categories"
         id="menuCategories"
       >
-        <!-- Товары создаются автоматически -->
+
       </div>
 
     </div>
@@ -246,9 +229,6 @@
   </section>
 
 
-  <!-- =====================================================
-       КАРТА / ЗОНА ДОСТАВКИ
-       ===================================================== -->
   <section class="delivery-section">
 
     <div class="container">
@@ -299,7 +279,6 @@
             </div>
 
 
-
           </div>
 
         </div>
@@ -323,9 +302,6 @@
   </section>
 
 
-  <!-- =====================================================
-       ИНФОРМАЦИОННЫЙ CTA
-       ===================================================== -->
   <section class="cta-section">
 
     <div class="container">
@@ -356,9 +332,6 @@
 </main>
 
 
-<!-- =========================================================
-     ПОДВАЛ
-     ========================================================= -->
 <footer class="site-footer">
 
   <div class="container footer-inner">
@@ -433,9 +406,6 @@
 </footer>
 
 
-<!-- =========================================================
-     ПЛАВАЮЩАЯ КНОПКА КОРЗИНЫ ДЛЯ МОБИЛЬНЫХ
-     ========================================================= -->
 <button
   type="button"
   class="floating-cart"
@@ -453,15 +423,9 @@
 </button>
 
 
-<!-- =========================================================
-     ЗАТЕМНЕНИЕ ЭКРАНА
-     ========================================================= -->
 <div class="modal-overlay" id="modalOverlay" aria-hidden="true"></div>
 
 
-<!-- =========================================================
-     МОДАЛЬНОЕ ОКНО КОРЗИНЫ
-     ========================================================= -->
 <div
   class="cart-modal"
   id="cartModal"
@@ -490,11 +454,9 @@
   </div>
 
 
-  <!-- ТОВАРЫ В КОРЗИНЕ -->
   <div class="cart-items" id="cartItems"></div>
 
 
-  <!-- ПУСТАЯ КОРЗИНА -->
   <div class="empty-cart" id="emptyCart">
     <div class="empty-cart-icon">🥢</div>
     <h3>Корзина пока пустая</h3>
@@ -509,7 +471,6 @@
   </div>
 
 
-  <!-- ИТОГ КОРЗИНЫ -->
   <div class="cart-summary" id="cartSummary">
 
     <div class="summary-row">
@@ -540,9 +501,6 @@
 </div>
 
 
-<!-- =========================================================
-     МОДАЛЬНОЕ ОКНО ОФОРМЛЕНИЯ ЗАКАЗА
-     ========================================================= -->
 <div
   class="checkout-modal"
   id="checkoutModal"
@@ -571,7 +529,6 @@
   </div>
 
 
-  <!-- ФОРМА ЗАКАЗА -->
   <form class="checkout-form" id="checkoutForm">
 
     <div class="form-group">
@@ -637,7 +594,6 @@
     </div>
 
 
-    <!-- ПРОМОКОД -->
     <div class="promo-group">
       <label for="promoCode">Промокод</label>
       <div class="promo-input-row">
@@ -656,7 +612,6 @@
     </div>
 
 
-    <!-- СПОСОБ ОПЛАТЫ -->
     <fieldset class="payment-fieldset">
       <legend>Способ оплаты</legend>
 
@@ -711,7 +666,7 @@
       </label>
     </div>
 
-    <!-- ФИНАЛЬНАЯ СУММА -->
+
     <div class="checkout-total">
       <span>К оплате</span>
       <strong id="checkoutTotal">0 ₽</strong>
@@ -727,19 +682,11 @@
 </div>
 
 
-<!-- =========================================================
-     УВЕДОМЛЕНИЕ / TOAST
-     ========================================================= -->
 <div class="toast" id="toast" role="status" aria-live="polite">
   <span id="toastMessage">Товар добавлен в корзину</span>
 </div>
 
 
-<!-- =========================================================
-     ПОДКЛЮЧЕНИЕ СКРИПТОВ
-     ========================================================= -->
-
-<!-- Баннер cookie (152-ФЗ) -->
 <div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" aria-label="Cookie" hidden>
   <p>
     Мы используем cookie и локальное хранилище браузера, чтобы работали корзина и карта доставки (Яндекс.Карты).

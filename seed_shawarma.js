@@ -1,13 +1,5 @@
 "use strict";
 
-/*
- * seed_shawarma.js — добавляет категорию «Шаурма» с размерами и соусами.
- * Запуск:  node seed_shawarma.js
- *
- * Безопасно запускать повторно: ничего не удаляет и не дублирует,
- * существующие размеры/соусы обновляет (цена, вес), недостающие добавляет.
- * В отличие от `npm run seed`, НЕ стирает таблицы.
- */
 
 require("dotenv").config();
 
@@ -17,12 +9,7 @@ const path = require("path");
 const db = require("./db");
 const menuStore = require("./menuStore");
 
-/*
- * Картинки: кладём оригиналы (png/jpg/jpeg) в папку img/ под именем
- * из `image` ниже (без расширения), затем запускаем `node optimize_images.js`
- * — он создаст рядом лёгкие .webp. В БД пишем адрес ОРИГИНАЛА: сервер сам
- * отдаст .webp тем браузерам, которые его поддерживают.
- */
+
 const IMAGES_DIR = path.join(__dirname, "img");
 
 function resolveImageUrl(baseName) {
@@ -32,13 +19,13 @@ function resolveImageUrl(baseName) {
     }
   }
 
-  // Файла пока нет — по умолчанию .png; позже можно просто перезапустить скрипт.
+
   return `/img/${baseName}.png`;
 }
 
 const CATEGORY = { name: "Шаурма", slug: "shawarma", sortOrder: 8 };
 
-// Группы соусов/добавок (общие для нескольких товаров).
+
 const GROUPS = [
   {
     name: "Соус",
@@ -51,19 +38,11 @@ const GROUPS = [
       { name: "Сырный", price: 0 }
     ]
   },
- // {
-  //  name: "Добавки",
-   // minSelect: 0,
- //   maxSelect: 3,
-//    options: [
- //     { name: "Сыр", price: 40 },
-   //   { name: "Халапеньо", price: 25 },
-     // { name: "Картофель фри", price: 50 }
-    //]
- // }
+
+
 ];
 
-// Товары. variants: пустой массив → товар с одной ценой (price).
+
 const PRODUCTS = [
   {
     name: "Шаурма домашняя",
@@ -126,7 +105,7 @@ const PRODUCTS = [
     groups: ["Соус"]
   },
   {
-    // Единственный размер: на сайте селектор скрыт, размер выбирается сам.
+
     name: "Шаурма с креветкой",
     description: "Креветка темпурная, капуста, томат, лаваш",
     composition: "Креветка темпурная, капуста, томат, лаваш",
@@ -184,7 +163,7 @@ async function seed() {
     for (const group of GROUPS) groupIds.set(group.name, await ensureGroup(client, group));
 
     for (const item of PRODUCTS) {
-      // Базовая цена товара = минимальная цена размера (для «от X ₽» и поиска).
+
       const basePrice = Math.min(...item.variants.map(v => v.price));
 
       let product = (

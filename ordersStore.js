@@ -1,27 +1,12 @@
 "use strict";
 
-/*
-╔══════════════════════════════════════════════════════════════╗
-║                       ORDERSSTORE.JS                          ║
-║   Сохранение заказов (orders) и их состава (order_items).     ║
-║   Используется server.js внутри транзакции /api/checkout.     ║
-╚══════════════════════════════════════════════════════════════╝
-
-Обе функции здесь принимают client — это pg-клиент уже открытой
-транзакции чекаута (см. db.getClient() в server.js), а не пул.
-Так вставка заказа, списание промокода и списание пересчитанных
-цен товаров происходят как одно атомарное целое: либо всё
-записалось, либо (при ошибке) ничего не записалось.
-*/
 
 function toNumber(value, fallback = 0) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
 }
 
-/*
- * Создаёт запись в orders, возвращает её id.
- */
+
 async function insertOrder(client, {
   customerName,
   customerPhone,
@@ -48,16 +33,10 @@ async function insertOrder(client, {
     ]
   );
 
-  return result.rows[0]; // { id, created_at }
+  return result.rows[0];
 }
 
-/*
- * Записывает состав заказа (order_items) одним запросом
- * (multi-row INSERT) вместо цикла с отдельными INSERT'ами —
- * меньше round-trip'ов к БД.
- *
- * items: [{ productId, productName, unitPrice, quantity }]
- */
+
 async function insertOrderItems(client, orderId, items) {
   if (!items.length) {
     return;
@@ -89,10 +68,7 @@ async function insertOrderItems(client, orderId, items) {
   );
 }
 
-/*
- * Заказ целиком (для будущей админки / истории заказов) —
- * не используется в текущем ТЗ напрямую, но пригодится.
- */
+
 async function findOrderById(db, id) {
   const orderResult = await db.query("SELECT * FROM orders WHERE id = $1", [id]);
 

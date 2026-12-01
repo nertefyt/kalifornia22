@@ -4,7 +4,7 @@ const db = require("./db");
 const menuStore = require("./menuStore");
 const { priceCart } = require("./pricing");
 
-/* Загрузка вариантов и групп модификаторов одним пакетом (2 запроса, без N+1). */
+
 async function loadOptionsForProducts(ids, executor = db) {
   const result = new Map();
   const numericIds = [...new Set(ids.map(Number).filter(Number.isInteger))];
@@ -12,7 +12,7 @@ async function loadOptionsForProducts(ids, executor = db) {
   for (const id of numericIds) result.set(id, { variants: [], groups: [] });
   if (numericIds.length === 0) return result;
 
-  // Запросы последовательные: pg-клиент внутри транзакции не любит параллель.
+
   const variantsRes = await executor.query(
     `SELECT id, product_id, name, price, weight, is_active
      FROM product_variants
@@ -60,7 +60,7 @@ async function loadOptionsForProducts(ids, executor = db) {
   return result;
 }
 
-/* Публичное представление для /api/menu (только активное). */
+
 function toPublicOptions(entry, basePrice) {
   const variants = (entry?.variants || []).filter(v => v.isActive);
   const groups = (entry?.groups || [])
@@ -86,7 +86,7 @@ async function attachOptions(products, executor = db) {
   return products.map(p => ({ ...p, ...toPublicOptions(map.get(p.id), p.price) }));
 }
 
-/* Серверный расчёт корзины: клиент присылает только id/qty/variantId/modifierIds. */
+
 async function priceCartItems(items, executor = db) {
   const ids = (Array.isArray(items) ? items : []).map(i => Number(i.id));
   const products = await menuStore.findProductsByIds(ids, executor);

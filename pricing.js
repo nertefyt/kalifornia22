@@ -1,9 +1,5 @@
 "use strict";
 
-/*
- * pricing.js — чистая (без БД) логика расчёта строки корзины.
- * Деньги считаем в копейках (целые числа), чтобы не ловить 0.1+0.2.
- */
 
 class CartLineError extends Error {
   constructor(message) {
@@ -22,11 +18,7 @@ function isPositiveInt(v) {
   return Number.isInteger(v) && v > 0;
 }
 
-/*
- * entry: { product:{id,name,price,isActive}, variants:[{id,name,price,isActive}],
- *          groups:[{id,name,minSelect,maxSelect,isActive,options:[{id,name,price,isActive}]}] }
- * line:  { id, quantity, variantId?, modifierIds? }
- */
+
 function priceCartLine(entry, line) {
   const product = entry && entry.product;
 
@@ -39,7 +31,7 @@ function priceCartLine(entry, line) {
     throw new CartLineError(`Некорректное количество для «${product.name}».`);
   }
 
-  // ---------- размер ----------
+
   const variants = (entry.variants || []).filter(v => v.isActive);
   let variant = null;
   let baseCents;
@@ -47,7 +39,7 @@ function priceCartLine(entry, line) {
   if (variants.length > 0) {
     if (line.variantId === undefined || line.variantId === null || line.variantId === "") {
       if (variants.length === 1) {
-        variant = variants[0]; // единственный размер выбираем автоматически
+        variant = variants[0];
       } else {
         throw new CartLineError(`Выберите размер для «${product.name}».`);
       }
@@ -66,7 +58,7 @@ function priceCartLine(entry, line) {
     baseCents = toCents(product.price);
   }
 
-  // ---------- модификаторы ----------
+
   const rawIds = Array.isArray(line.modifierIds) ? line.modifierIds : [];
   if (rawIds.length > MAX_MODIFIERS) {
     throw new CartLineError("Слишком много добавок.");
@@ -81,7 +73,7 @@ function priceCartLine(entry, line) {
   }
 
   const groups = (entry.groups || []).filter(g => g.isActive);
-  const optionIndex = new Map(); // optionId -> {group, option}
+  const optionIndex = new Map();
   for (const group of groups) {
     for (const option of group.options || []) {
       if (option.isActive) optionIndex.set(option.id, { group, option });

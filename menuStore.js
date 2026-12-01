@@ -1,29 +1,15 @@
 "use strict";
 
-/*
-╔══════════════════════════════════════════════════════════════╗
-║                       MENUSTORE.JS                            ║
-║   Репозиторий категорий и товаров (таблицы categories,        ║
-║   products). Используется server.js (GET /api/menu, checkout) ║
-║   и Telegram-ботом (управление товарами/категориями).         ║
-╚══════════════════════════════════════════════════════════════╝
-*/
 
 const db = require("./db");
 
-/* ============================================================
-   ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
-   ============================================================ */
 
 function toNumber(value, fallback = 0) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
 }
 
-/*
- * PostgreSQL возвращает NUMERIC как строку (чтобы не терять точность) —
- * приводим к числу на границе приложения.
- */
+
 function mapProductRow(row) {
   return {
     id: row.id,
@@ -47,9 +33,6 @@ function mapCategoryRow(row) {
   };
 }
 
-/* ============================================================
-   КАТЕГОРИИ
-   ============================================================ */
 
 async function listCategories() {
   const result = await db.query(
@@ -91,7 +74,7 @@ async function addCategory({ name, slug, sortOrder }) {
     return { success: true, category: mapCategoryRow(result.rows[0]) };
   } catch (error) {
     if (error.code === "23505") {
-      // unique_violation (slug уже занят)
+
       return { success: false, reason: `Категория со slug "${cleanSlug}" уже существует.` };
     }
 
@@ -112,16 +95,7 @@ async function deleteCategory(id) {
   return { success: true };
 }
 
-/* ============================================================
-   ТОВАРЫ
-   ============================================================ */
 
-/*
- * Меню для сайта: категории + их активные товары.
- *
- * Возвращает массив категорий, у каждой — поле products
- * с активными товарами этой категории.
- */
 async function getMenu() {
   const categories = await listCategories();
 
@@ -132,7 +106,7 @@ async function getMenu() {
      ORDER BY category_id ASC, id ASC`
   );
 
-  // Ленивый require: optionsStore сам зависит от menuStore (избегаем цикла).
+
   const products = await require("./optionsStore").attachOptions(
     productsResult.rows.map(mapProductRow)
   );
@@ -167,20 +141,7 @@ async function findProductById(id) {
   return result.rows[0] ? mapProductRow(result.rows[0]) : null;
 }
 
-/*
- * Получить несколько товаров по массиву id одним запросом —
- * именно эта функция используется в /api/checkout, чтобы
- * взять ЧЕСТНЫЕ цены с сервера, а не от клиента.
- *
- * executor — необязательный pg-клиент уже открытой транзакции
- * (db.getClient()). Если не передан — используется обычный пул.
- * Внутри транзакции чекаута важно передавать именно client,
- * а не пул: тогда чтение цен, списание промокода и вставка
- * заказа видят согласованное состояние БД и живут в одном
- * BEGIN/COMMIT.
- *
- * Возвращает Map<id, product> для удобного поиска.
- */
+
 async function findProductsByIds(ids, executor = db) {
   const numericIds = ids
     .map(id => Number(id))
@@ -219,15 +180,7 @@ async function addProduct({ categoryId, name, description, composition, weight, 
     return { success: false, reason: "Некорректная цена товара." };
   }
 
-  /*
-   * Раньше здесь не было никакой проверки на дубликат — товар
-   * с одинаковым названием в одной категории можно было создать
-   * сколько угодно раз (через /product_add в боте, повторный
-   * seed.js с другими id категорий и т.п.), и в БД копились
-   * дубли. Явная проверка здесь — самое надёжное место: через неё
-   * идут все способы добавления товара (бот, seed.js, будущая
-   * admin-панель), а не только один из них.
-   */
+
   const existing = await db.query(
     `SELECT id FROM products
      WHERE name = $1

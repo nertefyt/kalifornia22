@@ -1,151 +1,14 @@
 "use strict";
 
-/*
-╔══════════════════════════════════════════════════════════════╗
-║                        SERVER.JS                             ║
-║          Серверная часть магазина суши и роллов             ║
-╚══════════════════════════════════════════════════════════════╝
-
-Что делает сервер:
-
-1. Раздаёт статические файлы сайта.
-2. Принимает JSON-запросы.
-3. Отдаёт меню (категории + товары) из PostgreSQL — GET /api/menu.
-4. Проверяет промокоды (превью — без списания).
-5. Принимает заказы: пересчитывает цены по id товаров из БД
-   (клиенту нельзя доверять ни цену, ни название товара),
-   атомарно списывает использование промокода и сохраняет
-   заказ — всё одной транзакцией (BEGIN/COMMIT).
-6. Формирует и отправляет сообщение о заказе в Telegram —
-   ПОСЛЕ того, как заказ уже надёжно сохранён в БД.
-7. Запускает Telegram-бота управления промокодами и товарами
-   (promoBot.js) — прямо из Telegram, без доступа к серверу.
-
-Архитектура данных (было: JSON-файлы → стало: PostgreSQL):
-
-  db.js          — пул подключений (pg.Pool) + инициализация схемы
-  schema.sql     — CREATE TABLE для categories/products/promocodes/
-                   orders/order_items
-  menuStore.js   — репозиторий категорий и товаров
-  promoStore.js  — репозиторий промокодов (используется и здесь,
-                   и в promoBot.js)
-  ordersStore.js — сохранение заказов и их состава
-  seed.js        — разовое наполнение БД стартовыми категориями
-                   и товарами (node seed.js)
-
-ВАЖНО:
-
-Никогда не храните BOT_TOKEN и пароль от БД непосредственно
-в server.js.
-
-Используйте файл .env:
-
-# PostgreSQL
-PGHOST=127.0.0.1
-PGPORT=5432
-PGUSER=sushi_user
-PGPASSWORD=укажи-свой-пароль
-PGDATABASE=sushi_shop
-# либо одной строкой (перекрывает PG*-переменные выше):
-# DATABASE_URL=postgres://user:password@host:5432/dbname
-# PGSSL=true   — если БД требует SSL (облачные провайдеры)
-
-# Telegram
-TELEGRAM_BOT_TOKEN=123456:ABCDEF...
-TELEGRAM_CHAT_ID=123456789
-ADMIN_CHAT_IDS=123456789,987654321
-
-# Email-дубликат заказа (необязательно — если не задать,
-# просто не будет отправляться, остальное работает как обычно)
-ORDER_NOTIFY_EMAIL=owner@example.com
-SMTP_HOST=smtp.yandex.ru
-SMTP_PORT=465
-SMTP_SECURE=true
-SMTP_USER=shop@yandex.ru
-SMTP_PASSWORD=пароль-приложения
-SMTP_FROM=shop@yandex.ru
-
-PORT=3000
-
-ADMIN_CHAT_IDS — список chat_id (через запятую), которым
-разрешено управлять промокодами и товарами через Telegram-бота
-(promoBot.js). Если не задать — админом считается
-только TELEGRAM_CHAT_ID.
-
-Файл .env НЕ должен попадать в Git.
-
-
-===============================================================
-УСТАНОВКА
-===============================================================
-
-npm install express cors dotenv node-telegram-bot-api pg nodemailer
-
-Также при первом запуске (или после смены токена):
-
-curl https://api.telegram.org/bot<ТОКЕН>/deleteWebhook
-
-Это нужно, чтобы у бота не было одновременно активного
-webhook и long polling (см. подробности в promoBot.js).
-
-Инструкция по установке и настройке самого PostgreSQL на
-Ubuntu VPS — см. отдельный файл POSTGRES_SETUP.md.
-
-
-===============================================================
-ЗАПУСК
-===============================================================
-
-node server.js
-
-При первом запуске (или на новом сервере) один раз:
-
-node seed.js
-
-
-===============================================================
-API
-===============================================================
-
-GET  /api/menu
-
-POST /api/validate-coupon
-POST /api/promo/validate
-
-POST /api/checkout
-
-GET  /api/health
-
-dotenv.config();
-===============================================================
-*/
 
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
 const path = require("path");
-const fs = require("fs"); // нужен для чтения index.html в SEO-роуте /product/:id (см. ниже)
+const fs = require("fs");
 dotenv.config();
-/*
- * ВАЖНО: dotenv.config() должен выполниться ДО require("./db")
- * (и любого другого модуля, который читает process.env при
- * загрузке). db.js создаёт pg.Pool сразу при подключении модуля,
- * читая PGHOST/PGUSER/PGPASSWORD и т.д. — если .env ещё не
- * загружен в этот момент, пул тихо соберётся с пустыми/дефолтными
- * значениями (PGUSER по умолчанию "postgres" и т.д.), и сервер
- * будет пытаться подключиться совсем не туда, куда нужно,
- * с непонятной ошибкой аутентификации.
- */
 
 
-/*
- * Слой данных — теперь PostgreSQL, а не JSON-файлы.
- *
- * db.js         — пул подключений + инициализация схемы (schema.sql)
- * menuStore.js  — категории и товары (источник ЧЕСТНЫХ цен для checkout)
- * promoStore.js — промокоды (теперь в таблице promocodes, не в файле)
- * ordersStore.js — сохранение заказов и их состава (orders, order_items)
- */
 const db = require("./db");
 const menuStore = require("./menuStore");
 const promoStore = require("./promoStore");
@@ -154,9 +17,6 @@ const emailNotifier = require("./emailNotifier");
 const { priceCartItems } = require("./optionsStore");
 const { CartLineError } = require("./pricing");
 
-/* ============================================================
-   2. КОНФИГУРАЦИЯ
-   ============================================================ */
 
 const PORT =
   Number(process.env.PORT) || 3000;
@@ -178,42 +38,19 @@ const ADMIN_CHAT_IDS = (process.env.ADMIN_CHAT_IDS || "")
   .map(id => id.trim())
   .filter(Boolean);
 
-/*
- * Корневая директория проекта.
- */
+
 const ROOT_DIR =
   __dirname;
 
 
-/*
- * Промокоды, товары и заказы теперь живут в PostgreSQL —
- * см. db.js, menuStore.js, promoStore.js, ordersStore.js.
- * Отдельного файла для промокодов больше нет.
- */
-
-
-/*
- * Максимальный размер JSON-запроса.
- *
- * Это защищает endpoint от чрезмерно больших payload.
- */
 const JSON_LIMIT =
   "100kb";
 
-
-/* ============================================================
-   3. EXPRESS
-   ============================================================ */
 
 const app =
   express();
 
 
-/*
- * Адрес сайта для sitemap.xml, robots.txt, canonical и CORS.
- * Задай в .env: SITE_URL=https://твой-домен.ru (без слэша в конце).
- * Если не задан — берётся из запроса (удобно для локального запуска).
- */
 const SITE_URL =
   String(process.env.SITE_URL || "").trim().replace(/\/+$/, "");
 
@@ -222,25 +59,10 @@ function getBaseUrl(req) {
 }
 
 
-/*
- * Сервер обычно стоит за nginx/хостинг-прокси с HTTPS —
- * без trust proxy Express думает, что запрос пришёл по http,
- * и в sitemap/ссылках появляются http:// адреса.
- */
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
 
 
-/*
- * Content-Security-Policy — браузер выполнит JS только с нашего
- * домена и с Яндекс.Карт. Inline-скрипты (типичная XSS-атака)
- * запрещены. 'unsafe-eval' нужен самим Яндекс.Картам API 2.1,
- * 'unsafe-inline' для стилей — из-за style="" в разметке.
- *
- * Если после включения что-то сломалось — поставь в .env
- * CSP_REPORT_ONLY=true: политика будет только писать нарушения
- * в консоль браузера (F12), ничего не блокируя.
- */
 const CSP_REPORT_ONLY =
   String(process.env.CSP_REPORT_ONLY || "").toLowerCase() === "true";
 
@@ -260,9 +82,6 @@ const CONTENT_SECURITY_POLICY = [
 ].join("; ");
 
 
-/*
- * Базовые заголовки безопасности (без доп. пакетов).
- */
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
@@ -279,10 +98,6 @@ app.use((req, res, next) => {
 });
 
 
-/*
- * /.well-known/security.txt — куда сообщать об уязвимостях.
- * Регистрируется ДО фильтра, который закрывает все пути на "/.".
- */
 app.get("/.well-known/security.txt", (req, res) => {
   res.type("text/plain");
   res.send(
@@ -294,10 +109,6 @@ app.get("/.well-known/security.txt", (req, res) => {
 });
 
 
-/*
- * Простой ограничитель частоты запросов (в памяти процесса) —
- * защита от спама заказами и перебора промокодов.
- */
 function createRateLimiter({ windowMs, max }) {
   const hits = new Map();
   setInterval(() => {
@@ -332,17 +143,9 @@ app.use("/api/promo", createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 }));
 app.use("/api/validate-coupon", createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 }));
 
 
-/*
- * CORS.
- *
- * Для локальной разработки разрешаем запросы
- * с разных origin.
- *
- * В production рекомендуется указать конкретный домен.
- */
 const corsOptions = {
 
-  // в production разрешаем только свой домен (SITE_URL), локально — любой
+
   origin: SITE_URL ? [SITE_URL, SITE_URL.replace("://", "://www.")] : true,
 
   methods: [
@@ -364,9 +167,6 @@ app.use(
 );
 
 
-/*
- * JSON body parser.
- */
 app.use(
   express.json({
     limit: JSON_LIMIT
@@ -374,9 +174,6 @@ app.use(
 );
 
 
-/*
- * URL-encoded body.
- */
 app.use(
   express.urlencoded({
     extended: true,
@@ -385,35 +182,6 @@ app.use(
 );
 
 
-/* ============================================================
-   4. STATIC FRONTEND
-   ============================================================ */
-
-/*
- * Все файлы:
-
- index.html
- styles.css
- app.js
- menu-data.js
- images/...
-
-будут доступны через текущий домен.
- */
-/*
- * ЗАЩИТА ИСХОДНИКОВ СЕРВЕРА.
- *
- * Ниже сайт раздаёт статику прямо из корневой папки проекта
- * (index.html, app.js, styles.css, images/...). Но в этой же папке
- * лежат серверные файлы — без этого блока любой посетитель мог бы
- * скачать https://твой-сайт/server.js, /db.js, /schema.sql,
- * /package.json и т.д. и увидеть весь код сервера, структуру БД
- * и список зависимостей (а если когда-нибудь в код попадёт пароль —
- * то и его). Поэтому такие пути закрываем и отвечаем 404.
- *
- * Если добавишь в корень проекта ещё какой-то серверный файл —
- * допиши его имя сюда.
- */
 const BLOCKED_PUBLIC_PATHS =
   /^\/(?:(?:server|db|menuStore|promoStore|ordersStore|emailNotifier|promoBot|seed|seed_shawarma|pricing|optionsStore|optimize[-_]images|webpack[^/]*)\.js|package(?:-lock)?\.json|promocodes\.json|[^/]*\.(?:sql|md|log|env|iml|bak)|LICENSE\.txt|(?:node_modules|deploy)(?:\/.*)?|\..*)$/i;
 app.use(
@@ -435,7 +203,6 @@ app.use(
     }
 
 
-    // нормализуем (убираем /./, //, регистр не важен — regexp с флагом i)
     requestPath =
       path.posix.normalize(
         requestPath
@@ -459,12 +226,6 @@ app.use(
 );
 
 
-/*
- * gzip-сжатие ответов (HTML, JS, CSS, JSON API) — заметно уменьшает
- * объём передаваемых данных. Пакет необязательный: если он не
- * установлен (npm install compression), сервер просто работает
- * без сжатия и пишет предупреждение.
- */
 try {
 
   app.use(
@@ -481,22 +242,6 @@ try {
 }
 
 
-/*
- * Картинки товаров.
- *
- * 1. WebP вместо JPG/PNG. Если браузер умеет WebP (заголовок Accept
- *    содержит image/webp) и рядом с оригиналом лежит файл с тем же
- *    именем и расширением .webp (его создаёт `node optimize-images.js`),
- *    отдаём его — он в разы легче. Адреса картинок в БД и в app.js
- *    не меняются: /images/philadelphia.jpg остаётся адресом,
- *    просто в ответ приходит WebP. Если .webp-файла нет или браузер
- *    его не поддерживает — отдаётся обычный оригинал.
- *
- * 2. Долгое кэширование: браузер посетителя не скачивает одну и ту же
- *    картинку повторно 30 дней. Если заменяешь картинку — меняй
- *    имя файла (philadelphia-2.jpg), иначе у вернувшихся посетителей
- *    ещё какое-то время будет показываться старая.
- */
 const IMAGES_DIR =
   path.join(
     ROOT_DIR,
@@ -520,7 +265,6 @@ app.use(
     }
 
 
-    // Ответ зависит от Accept — чтобы кэши не перепутали версии.
     res.setHeader(
       "Vary",
       "Accept"
@@ -555,7 +299,6 @@ app.use(
           );
 
 
-        // защита от выхода за пределы папки images (../)
         if (
           webpPath.startsWith(
             IMAGES_DIR + path.sep
@@ -580,7 +323,6 @@ app.use(
 
       } catch (error) {
 
-        // любая странность в пути — просто отдаём оригинал ниже
 
       }
 
@@ -604,10 +346,6 @@ app.use(
 );
 
 
-/*
- * Главная страница: подставляем canonical и абсолютные адреса
- * картинок для превью (поисковики и мессенджеры требуют полный URL).
- */
 function addCanonicalAndAbsoluteUrls(html, baseUrl, pagePath) {
   let result = html.replace(
     /(<meta\s+property="og:image"\s+content=")(\/[^"]*)"/gi,
@@ -647,18 +385,13 @@ app.use(
 );
 
 
-/* ============================================================
-   5. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
-   ============================================================ */
 function formatItemName(i) {
   const size = i.variantName ? ` (${i.variantName})` : "";
   const opts = (i.options || []).length ? "\n   + " + i.options.map(o => o.price > 0 ? `${o.name} +${o.price}₽` : o.name).join(", ") : "";
   return `${i.productName}${size}${opts}`;
 }
 
-/*
- * Форматирование рублей.
- */
+
 function formatMoney(
   value
 ) {
@@ -679,9 +412,6 @@ function formatMoney(
 }
 
 
-/*
- * Получить число.
- */
 function toNumber(
   value,
   fallback = 0
@@ -705,23 +435,6 @@ function toNumber(
 }
 
 
-/*
- * Экранирование HTML.
-
- Telegram будет получать сообщение
- в parse_mode=HTML.
-
- Поэтому пользовательские данные НЕЛЬЗЯ
- вставлять в Telegram-сообщение напрямую.
-
-Например:
-
-<Иван>
-
-должно превратиться в:
-
-&lt;Иван&gt;
- */
 function escapeTelegramHtml(
   value
 ) {
@@ -749,19 +462,9 @@ function escapeTelegramHtml(
 }
 
 
-/*
- * Нормализация промокода.
- *
- * Реализация вынесена в promoStore.js (используется и ботом),
- * здесь оставляем короткий алиас, чтобы не переписывать
- * весь остальной код файла.
- */
 const normalizePromoCode = promoStore.normalizePromoCode;
 
 
-/*
- * Нормализация телефона.
- */
 function normalizePhone(
   phone
 ) {
@@ -778,9 +481,6 @@ function normalizePhone(
 }
 
 
-/*
- * Проверка телефона.
- */
 function isValidPhone(
   phone
 ) {
@@ -802,9 +502,6 @@ function isValidPhone(
 }
 
 
-/*
- * Текущая дата/время для сообщения администратору.
- */
 function getFormattedDate() {
 
   return new Intl.DateTimeFormat(
@@ -820,45 +517,6 @@ function getFormattedDate() {
 }
 
 
-/*
- * Номер заказа теперь — это просто "SUSHI-" + serial id
- * из таблицы orders (см. /api/checkout) — реальный,
- * уникальный, выданный PostgreSQL, а не сгенерированный
- * "на глаз" на сервере.
- */
-
-
-/* ============================================================
-   6. ПРОВЕРКА ПРОМОКОДА (без списания — для превью в корзине)
-   ============================================================ */
-
-/*
- * Логика проверки/расчёта скидки живёт в promoStore.js
- * (таблица promocodes в PostgreSQL) — здесь используется
- * напрямую promoStore.previewPromo(code, subtotal), поэтому
- * отдельная функция validateCoupon здесь больше не нужна.
- */
-
-
-/* ============================================================
-   8. API ПРОМОКОДОВ
-   ============================================================ */
-
-
-/*
- * ВАЖНО — изменение контракта по сравнению с предыдущей версией:
- *
- * Раньше сюда присылали {code, subtotal} — subtotal готовым
- * числом от клиента. Это тот же самый риск подмены цены, только
- * в мини-версии (можно было прислать subtotal: 1, получить скидку
- * от единицы). Теперь сюда, как и в /api/checkout, присылают
- * {code, items: [{id, quantity}]} — сумма всегда считается
- * сервером по честным ценам из БД.
- *
- * Это ПРЕВЬЮ (без списания usage_limit) — реальное списание
- * происходит только в /api/checkout, внутри транзакции
- * (см. promoStore.consumePromoInTransaction).
- */
 async function calculateSubtotalFromItems(items) {
 
   if (!Array.isArray(items) || items.length === 0) {
@@ -904,10 +562,6 @@ async function calculateSubtotalFromItems(items) {
 }
 
 
-/*
- * POST /api/validate-coupon
- * body: { code, items: [{ id, quantity }] }
- */
 app.post(
   "/api/validate-coupon",
   async (req, res) => {
@@ -1021,16 +675,6 @@ app.post(
 );
 
 
-/*
- * Совместимость с app.js из Части 2.
-
- app.js использует:
-
- POST /api/promo/validate
-
- body: { code, items: [{ id, quantity }] } — тот же контракт,
- что и у /api/validate-coupon выше.
- */
 app.post(
   "/api/promo/validate",
   async (req, res) => {
@@ -1130,21 +774,6 @@ app.post(
 );
 
 
-/* ============================================================
-   9. ПРОВЕРКА СТРУКТУРЫ ЗАКАЗА
-   ============================================================ */
-
-
-/*
- * Проверка формы корзины.
- *
- * ВАЖНО: клиент теперь присылает ТОЛЬКО [{ id, quantity }] —
- * ни имени, ни цены. Даже если браузер (или человек через
- * DevTools/Postman) пришлёт item.price — сервер его просто
- * не читает нигде ниже. Настоящие цена и название всегда
- * берутся из PostgreSQL (см. menuStore.findProductsByIds
- * внутри /api/checkout).
- */
 function validateOrderItemsShape(
   items
 ) {
@@ -1259,10 +888,6 @@ function validateOrderItemsShape(
 }
 
 
-/* ============================================================
-   10. ПРОВЕРКА ДАННЫХ КЛИЕНТА
-   ============================================================ */
-
 function validateCustomer(
   customer
 ) {
@@ -1360,9 +985,6 @@ function validateCustomer(
 }
 
 
-/*
- * Проверка способа получения.
- */
 function validateFulfillment(
   fulfillment
 ) {
@@ -1500,31 +1122,6 @@ function validateFulfillment(
 }
 
 
-/* ============================================================
-   11. ЦЕНООБРАЗОВАНИЕ ЗАКАЗА — ТЕПЕРЬ ВНУТРИ ТРАНЗАКЦИИ CHECKOUT
-   ============================================================ */
-
-/*
- * Раньше здесь была функция calculateOrderPricing(items, promoCode),
- * которая доверяла ценам из браузера и лишь перепроверяла итог.
- *
- * Теперь пересчёт цены, проверка промокода (с блокировкой строки
- * SELECT ... FOR UPDATE) и сохранение заказа выполняются одним
- * блоком прямо в обработчике /api/checkout — потому что все три
- * шага должны использовать ОДИН И ТОТ ЖЕ pg-клиент транзакции
- * (db.getClient() + BEGIN/COMMIT), иначе нет смысла в атомарности:
- * подробности — в разделе "15. CHECKOUT" ниже.
- */
-
-
-/* ============================================================
-   12. TELEGRAM BOT API
-   ============================================================ */
-
-
-/*
- * Проверяем наличие настроек Telegram.
- */
 function isTelegramConfigured() {
 
   return (
@@ -1535,9 +1132,6 @@ function isTelegramConfigured() {
 }
 
 
-/*
- * URL Telegram Bot API.
- */
 function getTelegramApiUrl(
   method
 ) {
@@ -1551,9 +1145,6 @@ function getTelegramApiUrl(
 }
 
 
-/*
- * Отправка сообщения в Telegram.
- */
 async function sendTelegramMessage(
   text
 ) {
@@ -1648,14 +1239,6 @@ async function sendTelegramMessage(
 }
 
 
-/* ============================================================
-   13. ФОРМАТИРОВАНИЕ ЗАКАЗА ДЛЯ TELEGRAM
-   ============================================================ */
-
-
-/*
- * Иконка способа получения.
- */
 function getFulfillmentIcon(
   type
 ) {
@@ -1668,9 +1251,6 @@ function getFulfillmentIcon(
 }
 
 
-/*
- * Название способа получения.
- */
 function getFulfillmentName(
   type
 ) {
@@ -1683,9 +1263,6 @@ function getFulfillmentName(
 }
 
 
-/*
- * Формирование красивого сообщения.
- */
 function buildTelegramOrderMessage(
   order
 ) {
@@ -1712,9 +1289,6 @@ function buildTelegramOrderMessage(
   const lines = [];
 
 
-  /*
-   * Заголовок.
-   */
   lines.push(
     "🍣 <b>НОВЫЙ ЗАКАЗ</b>"
   );
@@ -1735,9 +1309,6 @@ function buildTelegramOrderMessage(
   );
 
 
-  /*
-   * Клиент.
-   */
   lines.push(
     "👤 <b>КЛИЕНТ</b>"
   );
@@ -1758,9 +1329,6 @@ function buildTelegramOrderMessage(
   );
 
 
-  /*
-   * Получение.
-   */
   lines.push(
     `${getFulfillmentIcon(fulfillment.type)} <b>ПОЛУЧЕНИЕ</b>`
   );
@@ -1810,9 +1378,6 @@ function buildTelegramOrderMessage(
   );
 
 
-  /*
-   * Состав заказа.
-   */
   lines.push(
     "🍱 <b>СОСТАВ ЗАКАЗА</b>"
   );
@@ -1881,9 +1446,6 @@ function buildTelegramOrderMessage(
   );
 
 
-  /*
-   * Оплата.
-   */
   if (
     payment?.method
   ) {
@@ -1912,9 +1474,6 @@ function buildTelegramOrderMessage(
   }
 
 
-  /*
-   * Промокод.
-   */
   if (
     promo?.code
   ) {
@@ -1931,9 +1490,6 @@ function buildTelegramOrderMessage(
   }
 
 
-  /*
-   * Финансы.
-   */
   lines.push(
     ""
   );
@@ -1960,9 +1516,6 @@ function buildTelegramOrderMessage(
   );
 
 
-  /*
-   * Комментарий.
-   */
   if (
     fulfillment.comment
   ) {
@@ -1986,9 +1539,6 @@ function buildTelegramOrderMessage(
   }
 
 
-  /*
-   * Разделитель.
-   */
   lines.push(
     ""
   );
@@ -2011,14 +1561,6 @@ function buildTelegramOrderMessage(
 }
 
 
-/*
- * Письмо-дубликат заказа на почту.
- *
- * Telegram-сообщение выше уже собрано с HTML-тегами (<b>, <code>) —
- * это ОДНОВРЕМЕННО валидный HTML, так что не пришлось заново
- * писать вёрстку письма: просто переносы строк превращаем в <br>
- * и оборачиваем в простой контейнер со шрифтом.
- */
 function buildOrderEmailHtml(
   order
 ) {
@@ -2057,9 +1599,6 @@ function buildOrderEmailSubject(
 }
 
 
-/*
- * Человекочитаемое название оплаты.
- */
 function getPaymentName(
   method
 ) {
@@ -2086,49 +1625,6 @@ function getPaymentName(
 }
 
 
-/* ============================================================
-   14. (РАЗДЕЛ УПРАЗДНЁН)
-   ============================================================ */
-
-/*
- * Раньше здесь жила отдельная функция инкремента promo usage
- * поверх JSON-файла. Теперь списание использования промокода —
- * неотъемлемая часть транзакции чекаута ниже
- * (promoStore.consumePromoInTransaction), поэтому отдельной
- * функции больше нет.
- */
-
-
-/* ============================================================
-   15. CHECKOUT
-   ============================================================ */
-
-
-/*
- * POST /api/checkout
- * body: {
- *   customer: { name, phone },
- *   fulfillment: { type, address, apartment, entrance, comment },
- *   items: [{ id, quantity }],   <-- ТОЛЬКО id и количество
- *   promo: { code },              <-- необязательно
- *   payment: { method }
- * }
- *
- * Ключевая идея всей функции: клиент не может повлиять на итоговую
- * цену заказа. Единственное, что решает клиент — ЧТО и СКОЛЬКО он
- * хочет заказать (id + quantity). Сколько это стоит — решает
- * только PostgreSQL, внутри одной транзакции:
- *
- *   BEGIN
- *     SELECT цены товаров по id           (menuStore.findProductsByIds)
- *     SELECT ... FOR UPDATE промокода     (promoStore.consumePromoInTransaction)
- *     INSERT INTO orders
- *     INSERT INTO order_items
- *   COMMIT
- *
- * Если что-то пошло не так на любом шаге — ROLLBACK, в БД не
- * остаётся ни заказа, ни "наполовину списанного" промокода.
- */
 app.post(
   "/api/checkout",
   async (req, res) => {
@@ -2137,10 +1633,6 @@ app.post(
       req.body || {};
 
 
-    /*
-     * 152-ФЗ: заказ принимаем только с явным согласием на
-     * обработку персональных данных (галочка в форме).
-     */
     if (body.personalDataConsent !== true) {
 
       return res.status(400).json({
@@ -2151,11 +1643,6 @@ app.post(
     }
 
 
-    /*
-     * --------------------------------------------------
-     * 1. Проверяем клиента
-     * --------------------------------------------------
-     */
     const customerResult =
       validateCustomer(
         body.customer
@@ -2178,11 +1665,6 @@ app.post(
     }
 
 
-    /*
-     * --------------------------------------------------
-     * 2. Проверяем способ получения
-     * --------------------------------------------------
-     */
     const fulfillmentResult =
       validateFulfillment(
         body.fulfillment
@@ -2205,13 +1687,6 @@ app.post(
     }
 
 
-    /*
-     * --------------------------------------------------
-     * 3. Проверяем ФОРМУ корзины (id + quantity).
-     *    Цену здесь ещё не знаем — узнаем из БД внутри
-     *    транзакции ниже.
-     * --------------------------------------------------
-     */
     const itemsShapeResult =
       validateOrderItemsShape(
         body.items
@@ -2240,11 +1715,6 @@ app.post(
       );
 
 
-    /*
-     * --------------------------------------------------
-     * 4. Открываем транзакцию
-     * --------------------------------------------------
-     */
     const client =
       await db.getClient();
 
@@ -2268,12 +1738,6 @@ app.post(
       );
 
 
-      /*
-       * ------------------------------------------------
-       * 4a. Честные цены из БД — по id, ИГНОРИРУЯ
-       *     любые name/price, которые мог прислать клиент.
-       * ------------------------------------------------
-       */
       let priced;
 
       try {
@@ -2295,12 +1759,6 @@ app.post(
       orderItemsForMessage.push(...priced.lines);
 
 
-      /*
-       * ------------------------------------------------
-       * 4b. Промокод — проверка + списание С БЛОКИРОВКОЙ
-       *     строки, атомарно, в этой же транзакции.
-       * ------------------------------------------------
-       */
       total = subtotal;
 
       if (promoCode) {
@@ -2342,19 +1800,6 @@ app.post(
       }
 
 
-      /*
-       * ------------------------------------------------
-       * 4b-2. "Сдача с какой суммы" (только доставка + наличные).
-       *
-       * Проверяем ТОЛЬКО ЗДЕСЬ, а не раньше — потому что до этого
-       * момента total ещё не был честно посчитан сервером. Если
-       * бы мы сверяли changeFrom с суммой, присланной клиентом,
-       * это была бы точно такая же дыра, как с ценой товара:
-       * можно было бы прислать total: 1 и changeFrom: 1 и пройти
-       * проверку "changeFrom >= total" при совершенно другой
-       * реальной сумме заказа.
-       * ------------------------------------------------
-       */
       if (
         fulfillmentResult.type === "delivery" &&
         paymentMethod === "cash"
@@ -2364,10 +1809,6 @@ app.post(
           body.payment?.changeFrom;
 
 
-        /*
-         * 0/null/undefined/"" — значит клиент вообще не указал
-         * сумму (поле необязательное), это не ошибка.
-         */
         if (
           rawChangeFrom !== null &&
           rawChangeFrom !== undefined &&
@@ -2424,11 +1865,6 @@ app.post(
       }
 
 
-      /*
-       * ------------------------------------------------
-       * 4c. Сохраняем заказ и его состав
-       * ------------------------------------------------
-       */
       insertedOrder =
         await ordersStore.insertOrder(
           client,
@@ -2511,15 +1947,6 @@ app.post(
     }
 
 
-    /*
-     * --------------------------------------------------
-     * 5. Заказ УЖЕ надёжно сохранён в PostgreSQL —
-     *    что бы ни случилось дальше с Telegram, заказ
-     *    не потеряется. Поэтому отправку в Telegram
-     *    делаем ПОСЛЕ commit и не роняем ответ клиенту,
-     *    если Telegram недоступен.
-     * --------------------------------------------------
-     */
     const orderNumber =
       `SUSHI-${insertedOrder.id}`;
 
@@ -2594,11 +2021,7 @@ app.post(
 
     } catch (telegramError) {
 
-      /*
-       * Заказ уже в БД — это не повод возвращать клиенту
-       * ошибку. Просто громко логируем, чтобы админ
-       * заметил и написал клиенту вручную.
-       */
+
       console.error(
         `Заказ ${orderNumber} сохранён в БД, ` +
         "но не удалось отправить уведомление в Telegram:",
@@ -2608,11 +2031,6 @@ app.post(
     }
 
 
-    /*
-     * Дублируем заказ на почту — точно так же, независимо
-     * от Telegram: заказ уже в БД, поэтому сбой отправки
-     * письма не должен мешать ответу клиенту.
-     */
     try {
 
       await emailNotifier.sendOrderEmail({
@@ -2640,18 +2058,6 @@ app.post(
     }
 
 
-    /*
-     * --------------------------------------------------
-     * 6. Ответ браузеру
-     *
-     * Номер заказа сюда специально не выводим — по просьбе
-     * заказчика клиент просто видит "заказ оформлен",
-     * без внутреннего идентификатора. Сам orderNumber
-     * при этом никуда не делся: он есть в Telegram, в письме
-     * на почту и в поле order.number ниже (на случай,
-     * если он понадобится фронтенду в будущем).
-     * --------------------------------------------------
-     */
     return res.status(200).json({
 
       success: true,
@@ -2673,31 +2079,6 @@ app.post(
 );
 
 
-/* ============================================================
-   16. МЕНЮ САЙТА
-   ============================================================ */
-
-
-/*
- * GET /api/menu
- *
- * Отдаёт категории вместе с их активными товарами
- * (is_active = true). Это единственный источник товаров
- * и цен для витрины сайта — app.js должен рисовать меню
- * из ответа этого эндпоинта, а не из статического JS-файла.
- *
- * Ответ:
- * {
- *   success: true,
- *   categories: [
- *     {
- *       id, name, slug, sortOrder,
- *       products: [{ id, name, description, price, imageUrl }]
- *     },
- *     ...
- *   ]
- * }
- */
 app.get(
   "/api/menu",
   async (req, res) => {
@@ -2739,19 +2120,6 @@ app.get(
 );
 
 
-/*
- * GET /api/products/:id
- *
- * Один товар целиком — включая composition (состав) и полное
- * description ("вкусное" описание), которых нет в облегчённом
- * списке из /api/menu. Нужен для отдельной страницы товара.
- *
- * Отдаём товар даже если is_active = false (не 404) — если кто-то
- * сохранил/переслал прямую ссылку на товар, который временно сняли
- * с продажи, лучше показать "сейчас недоступен" с явным статусом,
- * чем голый 404. Кнопку "в корзину" на фронте в этом случае нужно
- * дизейблить по полю isActive.
- */
 app.get(
   "/api/products/:id",
   async (req, res) => {
@@ -2849,16 +2217,6 @@ app.get(
 );
 
 
-/* ============================================================
-   17. HEALTH CHECK
-   ============================================================ */
-
-
-/*
- * Проверка, работает ли сервер И база данных.
-
- GET /api/health
- */
 app.get(
   "/api/health",
   async (req, res) => {
@@ -2909,29 +2267,6 @@ app.get(
 );
 
 
-/* ============================================================
-   17А. SEO: META-ТЕГИ ДЛЯ СТРАНИЦЫ ТОВАРА, SITEMAP, ROBOTS
-   ============================================================ */
-
-/*
- * Сайт — одностраничное приложение (SPA): весь HTML всегда
- * один и тот же index.html, а контент дорисовывает app.js уже
- * в браузере. Для поисковика и для превью ссылок в мессенджерах
- * это плохо: <title> и <meta name="description"> в исходном
- * HTML одни и те же для ЛЮБОГО товара, поэтому ссылка на
- * конкретный ролл в Telegram/соцсетях выглядит как "Суши-бар —
- * главная" без привязки к конкретному товару.
- *
- * Чинится без полного перехода на серверный рендеринг: для
- * путей вида /product/:id сервер подставляет в HTML правильные
- * <title>/<meta description>/Open Graph теги ДО того, как
- * страница уйдёт в браузер, а дальше app.js как обычно
- * дорисовывает интерфейс поверх. Для самого поискового бота
- * этого недостаточно для полноценной индексации тысяч товаров
- * (см. пояснение в чате), но для превью ссылок — более чем
- * достаточно, и это самая дешёвая часть SEO, которую стоит
- * сделать прямо сейчас.
- */
 function injectProductMetaTags(html, product, pageUrl) {
   const title = `${product.name} — ${formatMoney(product.price)} | Калифорния 22 — доставка роллов в Барнауле`;
 
@@ -2946,14 +2281,14 @@ function injectProductMetaTags(html, product, pageUrl) {
 
   let result = html;
 
-  // <title>
+
   if (/<title>.*?<\/title>/is.test(result)) {
     result = result.replace(/<title>.*?<\/title>/is, `<title>${escapedTitle}</title>`);
   } else {
     result = result.replace(/<head>/i, `<head>\n<title>${escapedTitle}</title>`);
   }
 
-  // meta description (заменяем существующий, если есть, иначе добавляем)
+
   if (/<meta\s+name=["']description["'][^>]*>/i.test(result)) {
     result = result.replace(
       /<meta\s+name=["']description["'][^>]*>/i,
@@ -2966,7 +2301,7 @@ function injectProductMetaTags(html, product, pageUrl) {
     );
   }
 
-  // Open Graph — для красивого превью ссылки в Telegram/соцсетях
+
   const ogTags = [
     `<meta property="og:title" content="${escapedTitle}">`,
     `<meta property="og:description" content="${escapedDescription}">`,
@@ -2975,18 +2310,14 @@ function injectProductMetaTags(html, product, pageUrl) {
     escapedImage ? `<meta property="og:image" content="${escapedImage}">` : ""
   ].filter(Boolean).join("\n");
 
-  // убираем общие og:-теги главной, чтобы не было дублей
+
   result = result.replace(/\s*<meta\s+property="og:(?:title|description|type|url|image)"[^>]*>/gi, "");
   result = result.replace(/<\/head>/i, `${ogTags}\n</head>`);
 
   return result;
 }
 
-/*
- * GET /product/:id — отдаёт index.html с подставленными мета-тегами.
- * Сам контент товара на странице рисует app.js через
- * GET /api/products/:id, как обычно — здесь только HTML "обёртка".
- */
+
 app.get(
   "/product/:id",
   async (req, res, next) => {
@@ -2996,13 +2327,13 @@ app.get(
       const id = Number(req.params.id);
 
       if (!Number.isInteger(id) || id <= 0) {
-        return next(); // некорректный id — просто отдаём обычный index.html
+        return next();
       }
 
       const product = await menuStore.findProductById(id);
 
       if (!product) {
-        return next(); // товар не найден — обычный index.html, без 404 для простоты
+        return next();
       }
 
       const indexPath = path.join(ROOT_DIR, "index.html");
@@ -3026,20 +2357,14 @@ app.get(
     } catch (error) {
 
       console.error("Ошибка /product/:id (SEO meta):", error);
-      return next(); // при любой ошибке — не ломаем страницу, просто обычный index.html
+      return next();
 
     }
 
   }
 );
 
-/*
- * GET /sitemap.xml — список всех страниц для поисковых роботов:
- * главная + страница каждого активного товара. Помогает им
- * быстрее найти и проиндексировать карточки товаров, а не только
- * главную. Генерируется на лету из текущих данных в БД — не нужно
- * вручную обновлять файл при каждом новом товаре.
- */
+
 app.get(
   "/sitemap.xml",
   async (req, res) => {
@@ -3075,10 +2400,7 @@ app.get(
   }
 );
 
-/*
- * GET /robots.txt — говорит поисковым роботам, что сайт можно
- * обходить целиком, и указывает, где искать sitemap.xml.
- */
+
 app.get(
   "/robots.txt",
   (req, res) => {
@@ -3094,30 +2416,6 @@ app.get(
 );
 
 
-/* ============================================================
-   18. FALLBACK ДЛЯ FRONTEND
-   ============================================================ */
-
-
-/*
- * Если пользователь открыл неизвестный путь,
- * возвращаем index.html.
-
- Важно: API маршруты уже обработаны выше.
- */
-/*
- * Если пользователь открыл неизвестный путь,
- * возвращаем index.html.
-
- Важно: API маршруты уже обработаны выше.
-
- Раньше здесь было app.get("*", ...) — в Express 5
- (path-to-regexp v6+) голая строка "*" в паттерне маршрута
- больше не поддерживается и роняет сервер прямо при старте
- ("Missing parameter name at index 1: *"). app.use без
- паттерна-строки — это просто middleware "на всё подряд",
- которое отработает и в Express 4, и в Express 5 одинаково.
- */
 app.use(
   (req, res, next) => {
 
@@ -3130,9 +2428,6 @@ app.use(
     }
 
 
-    /*
-     * Не перехватываем API.
-     */
     if (
       req.path.startsWith(
         "/api/"
@@ -3155,10 +2450,6 @@ app.use(
 );
 
 
-/* ============================================================
-   19. 404 API
-   ============================================================ */
-
 app.use(
   "/api",
   (req, res) => {
@@ -3175,10 +2466,6 @@ app.use(
   }
 );
 
-
-/* ============================================================
-   20. ОБРАБОТЧИК ОШИБОК JSON
-   ============================================================ */
 
 app.use(
   (
@@ -3214,10 +2501,6 @@ app.use(
   }
 );
 
-
-/* ============================================================
-   21. ГЛОБАЛЬНЫЙ ERROR HANDLER
-   ============================================================ */
 
 app.use(
   (
@@ -3257,23 +2540,6 @@ app.use(
 );
 
 
-/* ============================================================
-   22. ЗАПУСК
-   ============================================================ */
-
-/*
- * Сервер теперь неотделим от БД: без PostgreSQL не работает
- * ни меню, ни чекаут, ни промокоды. Поэтому перед тем как
- * начать принимать запросы, мы:
- *
- * 1. Проверяем, что подключение к БД реально работает
- *    (понятная ошибка в консоли сразу, а не мутный стектрейс
- *    при первом же запросе от посетителя).
- * 2. Накатываем schema.sql (idempotent — CREATE TABLE IF NOT EXISTS).
- *
- * Если БД недоступна — сервер не запускается вообще, а не
- * стартует "наполовину рабочим".
- */
 async function startServer() {
 
   try {
@@ -3398,13 +2664,6 @@ async function startServer() {
       }
 
 
-      /*
-       * Запускаем Telegram-бота управления промокодами и товарами
-       * (long polling). Сам бот проверяет наличие токена
-       * и админов и корректно выводит предупреждение,
-       * если что-то не настроено — падать из-за этого
-       * основной сервер не должен.
-       */
       try {
 
         require("./promoBot").start();
@@ -3424,10 +2683,6 @@ async function startServer() {
 }
 
 
-/*
- * Любой забытый .catch() в Node 15+ завершает весь процесс —
- * сайт "перестаёт отвечать". Логируем такие ошибки вместо падения.
- */
 process.on("unhandledRejection", error => {
   console.error("Необработанная ошибка (сервер продолжает работать):", error);
 });
