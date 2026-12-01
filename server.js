@@ -210,6 +210,82 @@ const app =
 
 
 /*
+ * Адрес сайта для sitemap.xml, robots.txt, canonical и CORS.
+ * Задай в .env: SITE_URL=https://твой-домен.ru (без слэша в конце).
+ * Если не задан — берётся из запроса (удобно для локального запуска).
+ */
+const SITE_URL =
+  String(process.env.SITE_URL || "").trim().replace(/\/+$/, "");
+
+function getBaseUrl(req) {
+  return SITE_URL || `${req.protocol}://${req.get("host")}`;
+}
+
+
+/*
+ * Сервер обычно стоит за nginx/хостинг-прокси с HTTPS —
+ * без trust proxy Express думает, что запрос пришёл по http,
+ * и в sitemap/ссылках появляются http:// адреса.
+ */
+app.set("trust proxy", 1);
+app.disable("x-powered-by");
+
+
+/*
+ * Базовые заголовки безопасности (без доп. пакетов).
+ * CSP не включаем жёстко, т.к. в index.html есть inline-стили.
+ */
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (req.secure) {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  next();
+});
+
+
+/*
+ * Простой ограничитель частоты запросов (в памяти процесса) —
+ * защита от спама заказами и перебора промокодов.
+ */
+function createRateLimiter({ windowMs, max }) {
+  const hits = new Map();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of hits) {
+      if (entry.resetAt <= now) hits.delete(key);
+    }
+  }, windowMs).unref();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = req.ip;
+    let entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      res.setHeader("Retry-After", Math.ceil((entry.resetAt - now) / 1000));
+      return res.status(429).json({
+        success: false,
+        message: "Слишком много запросов. Попробуйте чуть позже."
+      });
+    }
+    return next();
+  };
+}
+
+app.use("/api/checkout", createRateLimiter({ windowMs: 10 * 60 * 1000, max: 10 }));
+app.use("/api/promo", createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 }));
+app.use("/api/validate-coupon", createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 }));
+
+
+/*
  * CORS.
  *
  * Для локальной разработки разрешаем запросы
@@ -219,7 +295,8 @@ const app =
  */
 const corsOptions = {
 
-  origin: true,
+  // в production разрешаем только свой домен (SITE_URL), локально — любой
+  origin: SITE_URL ? [SITE_URL, SITE_URL.replace("://", "://www.")] : true,
 
   methods: [
     "GET",
@@ -291,7 +368,7 @@ app.use(
  * допиши его имя сюда.
  */
 const BLOCKED_PUBLIC_PATHS =
-  /^\/(?:server|db|menuStore|promoStore|ordersStore|emailNotifier|promoBot|seed|seed_shawarma|pricing|optionsStore|optimize[-_]images|webpack[^/]*)\.js$|…/i
+  /^\/(?:(?:server|db|menuStore|promoStore|ordersStore|emailNotifier|promoBot|seed|seed_shawarma|pricing|optionsStore|optimize[-_]images|webpack[^/]*)\.js|package(?:-lock)?\.json|promocodes\.json|[^/]*\.(?:sql|md|log|env|iml|bak)|LICENSE\.txt|node_modules(?:\/.*)?|\..*)$/i;
 app.use(
   (req, res, next) => {
 
@@ -376,14 +453,14 @@ try {
 const IMAGES_DIR =
   path.join(
     ROOT_DIR,
-    "images"
+    "img"
   );
 
 const IMAGE_CACHE_SECONDS =
   60 * 60 * 24 * 30;
 
 app.use(
-  "/images",
+  "/img",
   (req, res, next) => {
 
     if (
@@ -469,7 +546,7 @@ app.use(
 );
 
 app.use(
-  "/images",
+  "/img",
   express.static(
     IMAGES_DIR,
     {
@@ -478,6 +555,37 @@ app.use(
     }
   )
 );
+
+
+/*
+ * Главная страница: подставляем canonical и абсолютные адреса
+ * картинок для превью (поисковики и мессенджеры требуют полный URL).
+ */
+function addCanonicalAndAbsoluteUrls(html, baseUrl, pagePath) {
+  let result = html.replace(
+    /(<meta\s+property="og:image"\s+content=")(\/[^"]*)"/gi,
+    (m, start, rel) => `${start}${baseUrl}${rel}"`
+  );
+  result = result.replace(/"image":\s*"(\/[^"]*)"/g, (m, rel) => `"image": "${baseUrl}${rel}"`);
+  if (!/rel=["']canonical["']/i.test(result)) {
+    result = result.replace(
+      /<\/title>/i,
+      `</title>\n  <link rel="canonical" href="${baseUrl}${pagePath}">` +
+        (/property="og:url"/i.test(result) ? "" : `\n  <meta property="og:url" content="${baseUrl}${pagePath}">`)
+    );
+  }
+  return result;
+}
+
+app.get(["/", "/index.html"], (req, res, next) => {
+  try {
+    const html = fs.readFileSync(path.join(ROOT_DIR, "index.html"), "utf8");
+    res.type("html");
+    return res.send(addCanonicalAndAbsoluteUrls(html, getBaseUrl(req), "/"));
+  } catch (error) {
+    return next();
+  }
+});
 
 
 app.use(
@@ -2764,7 +2872,7 @@ app.get(
  * сделать прямо сейчас.
  */
 function injectProductMetaTags(html, product, pageUrl) {
-  const title = `${product.name} — ${formatMoney(product.price)} | Суши-бар`;
+  const title = `${product.name} — ${formatMoney(product.price)} | Калифорния 22 — доставка роллов в Барнауле`;
 
   const description =
     (product.description || "Вкусные роллы и суши с доставкой.")
@@ -2806,6 +2914,8 @@ function injectProductMetaTags(html, product, pageUrl) {
     escapedImage ? `<meta property="og:image" content="${escapedImage}">` : ""
   ].filter(Boolean).join("\n");
 
+  // убираем общие og:-теги главной, чтобы не было дублей
+  result = result.replace(/\s*<meta\s+property="og:(?:title|description|type|url|image)"[^>]*>/gi, "");
   result = result.replace(/<\/head>/i, `${ogTags}\n</head>`);
 
   return result;
@@ -2841,9 +2951,14 @@ app.get(
       }
 
       const html = fs.readFileSync(indexPath, "utf8");
-      const pageUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
+      const pageUrl = `${getBaseUrl(req)}${req.path}`;
 
-      const finalHtml = injectProductMetaTags(html, product, pageUrl);
+      const baseUrl = getBaseUrl(req);
+      const finalHtml = addCanonicalAndAbsoluteUrls(
+        injectProductMetaTags(html, product, pageUrl),
+        baseUrl,
+        req.path
+      );
 
       return res.send(finalHtml);
 
@@ -2870,7 +2985,7 @@ app.get(
 
     try {
 
-      const baseUrl = `${req.protocol}://${req.get("host")}`;
+      const baseUrl = getBaseUrl(req);
       const products = await menuStore.listProducts({ onlyActive: true });
 
       const urls = [
@@ -2906,11 +3021,11 @@ app.get(
   "/robots.txt",
   (req, res) => {
 
-    const baseUrl = `${req.protocol}://${req.get("host")}`;
+    const baseUrl = getBaseUrl(req);
 
     res.type("text/plain");
     return res.send(
-      `User-agent: *\nAllow: /\nSitemap: ${baseUrl}/sitemap.xml\n`
+      `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`
     );
 
   }

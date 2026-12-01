@@ -3,15 +3,15 @@
 /*
 ╔══════════════════════════════════════════════════════════════╗
 ║                     OPTIMIZE-IMAGES.JS                         ║
-║   Превращает JPG/PNG из папки images/ в лёгкие WebP.          ║
+║   Превращает JPG/PNG из папки img/  в лёгкие WebP.          ║
 ╚══════════════════════════════════════════════════════════════╝
 
 Запуск (один раз, и потом после добавления новых картинок):
 
-  node optimize-images.js
+  node optimize_images.js
 
 Что делает:
-- обходит папку images/ (включая вложенные папки);
+- обходит папку img/ (включая вложенные папки);
 - для каждого .jpg/.jpeg/.png создаёт рядом файл с тем же именем
   и расширением .webp (philadelphia.jpg -> philadelphia.webp);
 - уменьшает слишком большие картинки до 900 px по ширине (на сайте
@@ -33,7 +33,7 @@ const fs = require("fs");
 const path = require("path");
 const sharp = require("sharp");
 
-const IMAGES_DIR = path.join(__dirname, "images");
+const IMAGES_DIR = path.join(__dirname, "img");
 const MAX_WIDTH = 900;
 const QUALITY = 80;
 
