@@ -1,0 +1,29 @@
+# systemd-сервис: сайт стартует сам после перезагрузки VPS
+# и автоматически перезапускается, если Node.js упал.
+#
+# Установка (путь /var/www/kalifornia22 и пользователя www-data поменяй на свои):
+#   sudo cp deploy/kalifornia22.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now kalifornia22
+#
+# Логи:    sudo journalctl -u kalifornia22 -n 100 --no-pager
+# Рестарт: sudo systemctl restart kalifornia22
+
+[Unit]
+Description=Kalifornia22 sushi shop (Node.js)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/var/www/kalifornia22
+ExecStart=/usr/bin/node server.js
+Environment=NODE_ENV=production
+Restart=always
+RestartSec=5
+# если PostgreSQL ещё не поднялся — пробуем снова, а не сдаёмся
+StartLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

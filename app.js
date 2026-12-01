@@ -368,7 +368,7 @@ function createProductCard(product) {
   if (!product.available) card.classList.add("product-unavailable");
 
   const imageHtml = product.image
-    ? `<img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+    ? `<img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" loading="lazy">
        <div class="product-image-placeholder" style="display:none;" aria-hidden="true">🍣</div>`
     : `<div class="product-image-placeholder" aria-hidden="true">🍣</div>`;
 
@@ -783,7 +783,7 @@ function renderProductModal(product) {
 
   const imageContainer = document.getElementById("productModalImage");
   imageContainer.innerHTML = product.image
-    ? `<img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+    ? `<img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" decoding="async">
        <div class="product-image-placeholder" style="display:none;" aria-hidden="true">🍣</div>`
     : `<div class="product-image-placeholder" aria-hidden="true">🍣</div>`;
 
@@ -1092,7 +1092,7 @@ function createCartItem(product) {
   const item = document.createElement("div");
   item.className = "cart-item";
   const imageHtml = product.image
-    ? `<img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" onerror="this.style.display='none';">`
+    ? `<img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" loading="lazy">`
     : `<div class="cart-item-placeholder" aria-hidden="true">🍣</div>`;
 
   item.innerHTML = `
@@ -1459,6 +1459,12 @@ function validateCheckoutForm() {
     showFieldError(phoneInput, "Введите корректный номер телефона.");
   }
 
+  const consentInput = document.getElementById("personalDataConsent");
+  if (consentInput && !consentInput.checked) {
+    errors.push("Нужно согласие на обработку персональных данных.");
+    showFieldError(consentInput, "Отметьте согласие, чтобы отправить заказ.");
+  }
+
   if (fulfillmentType === "delivery" && (addressInput?.value.trim() || "").length < 5) {
     errors.push("Укажите адрес доставки.");
     showFieldError(addressInput, "Укажите улицу, дом и необходимые данные.");
@@ -1513,6 +1519,7 @@ function buildCheckoutPayload() {
    * её подделать, на итоговую сумму заказа это не повлияет.
    */
   return {
+    personalDataConsent: Boolean(document.getElementById("personalDataConsent")?.checked),
     customer: {
       name: nameInput?.value.trim() || "",
       phone: normalizePhone(phoneInput?.value)
@@ -1658,8 +1665,44 @@ function loadYandexMapsScript() {
   });
 }
 
+/* ============================================================
+   COOKIE-БАННЕР (152-ФЗ)
+   Сам сайт cookie не ставит (корзина хранится в localStorage),
+   но Яндекс.Карты ставят свои cookie — поэтому карту загружаем
+   только после «Принять». При «Отклонить» показываем адрес текстом.
+   ============================================================ */
+const COOKIE_CONSENT_KEY = "k22_cookie_consent";
+
+function getCookieConsent() {
+  try { return localStorage.getItem(COOKIE_CONSENT_KEY); } catch (e) { return null; }
+}
+
+function setCookieConsent(value) {
+  try { localStorage.setItem(COOKIE_CONSENT_KEY, value); } catch (e) { /* приватный режим */ }
+}
+
+function initCookieBanner() {
+  const banner = document.getElementById("cookieBanner");
+  if (!banner) return;
+  if (getCookieConsent()) return;
+
+  banner.hidden = false;
+  banner.addEventListener("click", event => {
+    const button = event.target.closest("[data-cookie-choice]");
+    if (!button) return;
+    const choice = button.dataset.cookieChoice;
+    setCookieConsent(choice);
+    banner.hidden = true;
+    if (choice === "accepted") initYandexMap();
+  });
+}
+
 async function initYandexMap() {
   if (!APP_CONFIG.yandexMaps.enabled || !DOM.deliveryMap) return;
+  if (getCookieConsent() !== "accepted") {
+    renderMapPlaceholder("Карта Яндекса появится после согласия на cookie. Адрес: г. Барнаул, ул. Мозаичная, 44б");
+    return;
+  }
   if (!APP_CONFIG.yandexMaps.apiKey) {
     renderMapPlaceholder("Укажите API key Яндекс.Карт в app.js");
     return;
@@ -1764,11 +1807,11 @@ function initImageErrorHandling() {
     if (image.tagName !== "IMG" || image.dataset.fallbackApplied === "true") return;
     image.dataset.fallbackApplied = "true";
 
-    const productImage = image.closest(".product-image");
-    if (productImage) {
+    // заменяет inline onerror="..." (их запрещает Content-Security-Policy)
+    const placeholder = image.nextElementSibling;
+    if (placeholder && placeholder.classList.contains("product-image-placeholder")) {
       image.style.display = "none";
-      const placeholder = productImage.querySelector(".product-image-placeholder");
-      if (placeholder) placeholder.style.display = "flex";
+      placeholder.style.display = "flex";
     }
 
     const cartImage = image.closest(".cart-item-image");
@@ -1811,6 +1854,7 @@ async function initApp() {
 
   restoreCategoryFromHash();
   restoreProductFromHash();
+  initCookieBanner();
   initYandexMap();
 
   /*

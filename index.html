@@ -27,7 +27,10 @@
   <meta property="og:site_name" content="Калифорния 22">
   <meta property="og:title" content="Калифорния 22 — доставка суши и роллов в Барнауле">
   <meta property="og:description" content="Свежие роллы, сеты, темпура и шаурма с доставкой по Барнаулу. Ежедневно 10:00–22:00.">
-  <meta property="og:image" content="/img/logo.png">
+  <meta property="og:image" content="/img/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
   <meta property="og:locale" content="ru_RU">
 
   <!-- Структурированные данные: Яндекс и Google покажут адрес, телефон и часы работы -->
@@ -55,6 +58,11 @@
   }
   </script>
 
+  <!-- Шрифты: preconnect + link быстрее, чем @import внутри CSS -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700;800;900&family=Manrope:wght@400;500;600;700;800&display=swap">
+  <link rel="preload" as="image" href="/img/logo.png">
   <link rel="stylesheet" href="styles.css">
   <style>
     .footer-socials {
@@ -419,6 +427,7 @@
 
   <div class="footer-bottom">
     © 2026 Калифорния. Все права защищены.
+    · <a href="/privacy" class="footer-privacy-link">Политика обработки персональных данных</a>
   </div>
 
 </footer>
@@ -691,6 +700,17 @@
         Укажите сумму, с которой курьер должен дать сдачу.
       </small>
     </div>
+    <div class="form-group consent-group">
+      <label class="consent-label" for="personalDataConsent">
+        <input type="checkbox" id="personalDataConsent" name="personalDataConsent" required>
+        <span>
+          Я даю согласие на обработку моих персональных данных (имя, телефон, адрес)
+          для выполнения заказа в соответствии с
+          <a href="/privacy" target="_blank" rel="noopener">Политикой обработки персональных данных</a>
+        </span>
+      </label>
+    </div>
+
     <!-- ФИНАЛЬНАЯ СУММА -->
     <div class="checkout-total">
       <span>К оплате</span>
@@ -701,10 +721,6 @@
       Отправить заказ
     </button>
 
-    <p class="form-note">
-      Нажимая кнопку «Отправить заказ», вы соглашаетесь
-      с обработкой данных, необходимых для выполнения заказа.
-    </p>
 
   </form>
 
@@ -723,7 +739,19 @@
      ПОДКЛЮЧЕНИЕ СКРИПТОВ
      ========================================================= -->
 
-<script src="app.js"></script>
+<!-- Баннер cookie (152-ФЗ) -->
+<div class="cookie-banner" id="cookieBanner" role="dialog" aria-live="polite" aria-label="Cookie" hidden>
+  <p>
+    Мы используем cookie и локальное хранилище браузера, чтобы работали корзина и карта доставки (Яндекс.Карты).
+    Подробнее — в <a href="/privacy">Политике обработки персональных данных</a>.
+  </p>
+  <div class="cookie-banner-actions">
+    <button type="button" class="cookie-btn cookie-btn-accept" data-cookie-choice="accepted">Принять</button>
+    <button type="button" class="cookie-btn cookie-btn-decline" data-cookie-choice="declined">Отклонить</button>
+  </div>
+</div>
+
+<script src="app.js" defer></script>
 
 </body>
 </html>

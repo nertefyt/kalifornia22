@@ -232,8 +232,36 @@ app.disable("x-powered-by");
 
 
 /*
+ * Content-Security-Policy — браузер выполнит JS только с нашего
+ * домена и с Яндекс.Карт. Inline-скрипты (типичная XSS-атака)
+ * запрещены. 'unsafe-eval' нужен самим Яндекс.Картам API 2.1,
+ * 'unsafe-inline' для стилей — из-за style="" в разметке.
+ *
+ * Если после включения что-то сломалось — поставь в .env
+ * CSP_REPORT_ONLY=true: политика будет только писать нарушения
+ * в консоль браузера (F12), ничего не блокируя.
+ */
+const CSP_REPORT_ONLY =
+  String(process.env.CSP_REPORT_ONLY || "").toLowerCase() === "true";
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-eval' https://api-maps.yandex.ru https://*.api-maps.yandex.ru https://yandex.ru https://*.yandex.ru https://yastatic.net https://*.yandex.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https://*.yandex.ru https://*.yandex.net https://yastatic.net",
+  "connect-src 'self' https://yandex.ru https://*.yandex.ru https://*.yandex.net",
+  "frame-src https://yandex.ru https://*.yandex.ru",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'"
+].join("; ");
+
+
+/*
  * Базовые заголовки безопасности (без доп. пакетов).
- * CSP не включаем жёстко, т.к. в index.html есть inline-стили.
  */
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -243,7 +271,26 @@ app.use((req, res, next) => {
   if (req.secure) {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
+  res.setHeader(
+    CSP_REPORT_ONLY ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy",
+    CONTENT_SECURITY_POLICY + (req.secure ? "; upgrade-insecure-requests" : "")
+  );
   next();
+});
+
+
+/*
+ * /.well-known/security.txt — куда сообщать об уязвимостях.
+ * Регистрируется ДО фильтра, который закрывает все пути на "/.".
+ */
+app.get("/.well-known/security.txt", (req, res) => {
+  res.type("text/plain");
+  res.send(
+    `Contact: ${process.env.SECURITY_CONTACT || "https://t.me/california600698"}\n` +
+    `Expires: 2027-12-01T00:00:00.000Z\n` +
+    `Preferred-Languages: ru, en\n` +
+    `Canonical: ${getBaseUrl(req)}/.well-known/security.txt\n`
+  );
 });
 
 
@@ -368,7 +415,7 @@ app.use(
  * допиши его имя сюда.
  */
 const BLOCKED_PUBLIC_PATHS =
-  /^\/(?:(?:server|db|menuStore|promoStore|ordersStore|emailNotifier|promoBot|seed|seed_shawarma|pricing|optionsStore|optimize[-_]images|webpack[^/]*)\.js|package(?:-lock)?\.json|promocodes\.json|[^/]*\.(?:sql|md|log|env|iml|bak)|LICENSE\.txt|node_modules(?:\/.*)?|\..*)$/i;
+  /^\/(?:(?:server|db|menuStore|promoStore|ordersStore|emailNotifier|promoBot|seed|seed_shawarma|pricing|optionsStore|optimize[-_]images|webpack[^/]*)\.js|package(?:-lock)?\.json|promocodes\.json|[^/]*\.(?:sql|md|log|env|iml|bak)|LICENSE\.txt|(?:node_modules|deploy)(?:\/.*)?|\..*)$/i;
 app.use(
   (req, res, next) => {
 
@@ -2091,6 +2138,20 @@ app.post(
 
 
     /*
+     * 152-ФЗ: заказ принимаем только с явным согласием на
+     * обработку персональных данных (галочка в форме).
+     */
+    if (body.personalDataConsent !== true) {
+
+      return res.status(400).json({
+        success: false,
+        message: "Нужно согласие на обработку персональных данных."
+      });
+
+    }
+
+
+    /*
      * --------------------------------------------------
      * 1. Проверяем клиента
      * --------------------------------------------------
@@ -2990,6 +3051,7 @@ app.get(
 
       const urls = [
         `<url><loc>${baseUrl}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`,
+        `<url><loc>${baseUrl}/privacy</loc><changefreq>yearly</changefreq><priority>0.2</priority></url>`,
         ...products.map(
           product =>
             `<url><loc>${baseUrl}/product/${product.id}</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>`
@@ -3360,6 +3422,15 @@ async function startServer() {
   );
 
 }
+
+
+/*
+ * Любой забытый .catch() в Node 15+ завершает весь процесс —
+ * сайт "перестаёт отвечать". Логируем такие ошибки вместо падения.
+ */
+process.on("unhandledRejection", error => {
+  console.error("Необработанная ошибка (сервер продолжает работать):", error);
+});
 
 
 startServer();
