@@ -1136,8 +1136,13 @@ function getTelegramApiUrl(
   method
 ) {
 
+  const apiRoot =
+    String(process.env.TELEGRAM_API_ROOT || "https://api.telegram.org")
+      .trim()
+      .replace(/\/+$/, "");
+
   return (
-    `https://api.telegram.org/bot` +
+    `${apiRoot}/bot` +
     `${TELEGRAM_BOT_TOKEN}/` +
     method
   );
@@ -1169,6 +1174,8 @@ async function sendTelegramMessage(
       {
 
         method: "POST",
+
+        signal: AbortSignal.timeout(10000),
 
         headers: {
 
@@ -2011,51 +2018,55 @@ app.post(
     };
 
 
-    try {
+    void (async () => {
 
-      await sendTelegramMessage(
-        buildTelegramOrderMessage(
-          orderForMessage
-        )
-      );
+      try {
 
-    } catch (telegramError) {
-
-
-      console.error(
-        `Заказ ${orderNumber} сохранён в БД, ` +
-        "но не удалось отправить уведомление в Telegram:",
-        telegramError
-      );
-
-    }
-
-
-    try {
-
-      await emailNotifier.sendOrderEmail({
-
-        subject:
-          buildOrderEmailSubject(
-            orderForMessage
-          ),
-
-        html:
-          buildOrderEmailHtml(
+        await sendTelegramMessage(
+          buildTelegramOrderMessage(
             orderForMessage
           )
+        );
 
-      });
+      } catch (telegramError) {
 
-    } catch (emailError) {
 
-      console.error(
-        `Заказ ${orderNumber} сохранён в БД, ` +
-        "но не удалось отправить дубликат на почту:",
-        emailError
-      );
+        console.error(
+          `Заказ ${orderNumber} сохранён в БД, ` +
+          "но не удалось отправить уведомление в Telegram:",
+          telegramError
+        );
 
-    }
+      }
+
+
+      try {
+
+        await emailNotifier.sendOrderEmail({
+
+          subject:
+            buildOrderEmailSubject(
+              orderForMessage
+            ),
+
+          html:
+            buildOrderEmailHtml(
+              orderForMessage
+            )
+
+        });
+
+      } catch (emailError) {
+
+        console.error(
+          `Заказ ${orderNumber} сохранён в БД, ` +
+          "но не удалось отправить дубликат на почту:",
+          emailError
+        );
+
+      }
+
+    })();
 
 
     return res.status(200).json({

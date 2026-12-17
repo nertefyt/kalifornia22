@@ -233,7 +233,9 @@ function start() {
     );
   }
 
-  const bot = new Bot(TELEGRAM_BOT_TOKEN);
+  const bot = new Bot(TELEGRAM_BOT_TOKEN, {
+    apiRoot: process.env.TELEGRAM_API_ROOT || undefined
+  });
 
 
   bot.catch(error => {
