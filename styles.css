@@ -3475,3 +3475,7 @@ h3 {
 }
 .cookie-btn-accept { background: #fff; color: #111; }
 .cookie-btn-decline { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.5); }
+
+#productModalComposition {
+  white-space: pre-line;
+}

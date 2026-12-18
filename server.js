@@ -183,7 +183,7 @@ app.use(
 
 
 const BLOCKED_PUBLIC_PATHS =
-  /^\/(?:(?:server|db|menuStore|promoStore|ordersStore|emailNotifier|promoBot|seed|seed_shawarma|pricing|optionsStore|optimize[-_]images|webpack[^/]*)\.js|package(?:-lock)?\.json|promocodes\.json|[^/]*\.(?:sql|md|log|env|iml|bak)|LICENSE\.txt|(?:node_modules|deploy)(?:\/.*)?|\..*)$/i;
+  /^\/(?:(?:server|db|menuStore|promoStore|ordersStore|emailNotifier|promoBot|seed|seed_shawarma|pricing|optionsStore|optimize[-_]images|webpack[^/]*)\.js|package(?:-lock)?\.json|promocodes\.json|[^/]*\.(?:sql|md|log|env|iml|bak)|LICENSE\.txt|(?:node_modules|deploy|scripts)(?:\/.*)?|\..*)$/i;
 app.use(
   (req, res, next) => {
 
