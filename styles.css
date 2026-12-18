@@ -3479,3 +3479,44 @@ h3 {
 #productModalComposition {
   white-space: pre-line;
 }
+
+
+/* ============================================================
+   НОВОГОДНЕЕ ОФОРМЛЕНИЕ
+   ============================================================ */
+.snow-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 150;
+  pointer-events: none;
+}
+
+.product-card {
+  position: relative;
+  overflow: visible;
+}
+
+.product-card::after {
+  content: "";
+  position: absolute;
+  top: -30px;
+  right: -18px;
+  width: 86px;
+  height: 75px;
+  background: url("/img/santa-hat.svg") no-repeat center / contain;
+  transform: rotate(16deg);
+  transform-origin: 70% 30%;
+  z-index: 4;
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  .product-card::after {
+    width: 60px;
+    height: 52px;
+    top: -22px;
+    right: -10px;
+  }
+}
