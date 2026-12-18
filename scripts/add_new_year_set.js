@@ -6,7 +6,7 @@ const db = require("../db");
 const menuStore = require("../menuStore");
 
 const SET = {
-  name: "Новогодний",
+  name: "Новогодний 🎄",
   description: "Праздничный сет из 7 роллов: классика, запечённые и роллы на чёрном рисе",
   composition: [
     "Филадельфия с мандарином — сыр сливочный, лосось, сладкий мандарин (270 г)",
@@ -18,15 +18,16 @@ const SET = {
     "Чёрный Си — чёрный рис, хрустящий огурчик, жареный лосось, запечённая шапочка Яки (240 г)"
   ].join("\n"),
   weight: "1690 г",
+  price: 3800,
   imageUrl: "/img/new-year-set.png"
 };
 
 async function main() {
   const priceArg = process.argv[2];
-  const price = priceArg === undefined ? undefined : Number(String(priceArg).replace(",", "."));
+  const price = priceArg === undefined ? SET.price : Number(String(priceArg).replace(",", "."));
 
   if (priceArg !== undefined && (!Number.isFinite(price) || price <= 0)) {
-    throw new Error(`Некорректная цена: "${priceArg}". Пример: node scripts/add_new_year_set.js 2990`);
+    throw new Error(`Некорректная цена: "${priceArg}". Пример: node scripts/add_new_year_set.js 3800`);
   }
 
   const category = await menuStore.findCategoryBySlug("sets");
@@ -35,19 +36,16 @@ async function main() {
   }
 
   const products = await menuStore.listProducts();
-  const existing = products.find(p => p.name === SET.name && p.categoryId === category.id);
+  const existing = products.find(
+    p => p.categoryId === category.id && (p.name === SET.name || p.name === "Новогодний" || p.imageUrl === SET.imageUrl)
+  );
 
   if (existing) {
-    const patch = { ...SET };
-    if (price !== undefined) patch.price = price;
+    const patch = { ...SET, price };
     const result = await menuStore.updateProduct(existing.id, patch);
     if (!result.success) throw new Error(result.reason);
     console.log(`Сет «${SET.name}» обновлён (id ${existing.id}), цена ${result.product.price} ₽.`);
     return;
-  }
-
-  if (price === undefined) {
-    throw new Error("Укажите цену сета: node scripts/add_new_year_set.js 2990");
   }
 
   const result = await menuStore.addProduct({ ...SET, categoryId: category.id, price, isActive: true });
